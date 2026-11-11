@@ -686,7 +686,7 @@ Optional environment flags:
 | `SITE_ID`                            | Default site for ingest                                                                                                      |
 | `WS_MAX_CLIENTS`                     | Socket.IO connection limit                                                                                                   |
 | `SERIAL_PROTOCOL`                    | Leave at `meshtastic-rewrite`. |
-| `SERIAL_SEND_MODE`                   | `protobuf` (Meshtastic radio on USB) or `plain` (node wired directly). First-start default; set in Config → Serial Connection. |
+| `SERIAL_SEND_MODE`                   | `protobuf` (Meshtastic radio on USB), `plain` (node wired directly) or `meshcore` (MeshCore companion radio on USB). First-start default; set in Config → Serial Connection. |
 | `SERIAL_HOP_LIMIT` / `SERIAL_COMMAND_CHANNEL` | First-start mesh hop limit (0-7) and channel (0-7). |
 | `HTTPS_ENABLED`                      | `true` to serve the backend over HTTPS                                                                                       |
 | `HTTPS_KEY_PATH`                     | PEM private key path when HTTPS is enabled                                                                                   |
@@ -736,7 +736,7 @@ Each Command Center installation owns a single local LoRa gateway, so the serial
 - Subsequent edits through the UI/API write directly to the database and override the env defaults. Environment variables are only used as bootstrap values—they will not overwrite saved settings on restart.
 - Changing the env defaults later? Use the UI/API (or delete the lone `SerialConfig` row) to reapply them. `SITE_ID` still labels events for federation, but it no longer influences serial persistence.
 - The Serial card also shows a **Detected Ports** dropdown (populated from `GET /serial/ports`) and a **Reset to defaults** button (`POST /serial/config/reset`). Use them to quickly switch USB devices or re-seed from the current env without touching the database manually.
-- **Send Mode**: `protobuf` for a Meshtastic radio on USB, `plain` for an AntiHunter node wired directly.
+- **Send Mode**: `protobuf` for a Meshtastic radio on USB, `meshcore` for a MeshCore companion radio on USB, `plain` for an AntiHunter node wired directly.
 
 ### Two-Factor Authentication (optional)
 
@@ -1134,7 +1134,7 @@ Backs up the database, `git pull --ff-only`, builds, runs the [database update h
 
 3. Start the backend; the serial worker auto-connects and begins ingest.
 
-   **Send Mode** (Config → Serial Connection): `protobuf` for a Meshtastic radio on USB (the radio ignores plain text on USB); `plain` for an AntiHunter node wired directly. `.env` values are first-start defaults; the UI wins after.
+   **Send Mode** (Config → Serial Connection): `protobuf` for a Meshtastic radio on USB (the radio ignores plain text on USB); `meshcore` for a MeshCore companion radio on USB (each command goes out as a channel text message on the command channel, and commands over the radio's text limit are refused); `plain` for an AntiHunter node wired directly. `.env` values are first-start defaults; the UI wins after.
 
 4. Use the built-in tool for raw capture:
 
