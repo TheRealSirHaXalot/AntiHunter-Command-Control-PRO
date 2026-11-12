@@ -1148,6 +1148,15 @@ pnpm tool:sniffer -- --port /dev/ttyUSB0 --baud 921600
 
 The sniffer is a zero-dependency TypeScript script that mirrors frames to stdout and a log file for parser development.
 
+### Connect a MeshCore radio (Beta and C5 nodes)
+
+1. On each node, type `MESHCORE_ON` on its USB serial port. The node replies `MESHCORE_ACK:ON` and keeps the setting after a reboot. It does not work over the mesh. See [MeshCore radio setup](https://github.com/lukeswitz/AntiHunter/wiki/MeshCore-radio-setup).
+2. Set up a MeshCore companion radio with the same radio settings and the same channel 0 key as the nodes' radios.
+3. Plug it into the host by USB. In **Config → Serial Connection**, pick the port, leave baud at `115200`, set **Send Mode** to `meshcore` and **Command Channel** to `0`. Nodes send and read only channel 0.
+4. The backend log prints `MeshCore radio answered, text limit 150 bytes`. Test with `@ALL STATUS` from the **Console** page.
+
+A node splits a reply longer than the radio's text limit into parts, and each part arrives as its own message.
+
 ## Useful Scripts
 
 | Command                                                                | Description                                                                                                                                             |
