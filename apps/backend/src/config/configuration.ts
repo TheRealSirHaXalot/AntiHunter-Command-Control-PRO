@@ -12,7 +12,7 @@ const parseListEnv = (value: string | undefined): string[] =>
 export default () => ({
   env: process.env.NODE_ENV ?? 'development',
   site: {
-    id: process.env.SITE_ID ?? 'default',
+    id: process.env.SITE_ID?.trim() || 'default',
   },
   http: {
     port: Number(process.env.PORT ?? 3000),
