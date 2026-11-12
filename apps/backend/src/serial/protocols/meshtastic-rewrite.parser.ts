@@ -1706,30 +1706,32 @@ export class MeshtasticRewriteParser implements SerialProtocolParser {
       ];
     }
     if (gpsLock?.groups) {
-      const results: SerialParseResult[] = [
-        {
+      const hasFix = gpsLock.groups.lat !== undefined;
+      const results: SerialParseResult[] = [];
+      if (hasFix) {
+        results.push({
           kind: 'node-telemetry',
           nodeId: nodeId ?? gpsLock.groups.id,
           lat: Number(gpsLock.groups.lat),
           lon: Number(gpsLock.groups.lon),
           raw,
           lastMessage: payload,
+        });
+      }
+      results.push({
+        kind: 'alert',
+        level: 'NOTICE',
+        category: 'gps',
+        nodeId: nodeId ?? gpsLock.groups.id,
+        message: payload,
+        raw,
+        data: {
+          lat: hasFix ? Number(gpsLock.groups.lat) : undefined,
+          lon: hasFix ? Number(gpsLock.groups.lon) : undefined,
+          hdop: gpsLock.groups.hdop ? Number(gpsLock.groups.hdop) : undefined,
+          sats: gpsLock.groups.sats ? Number(gpsLock.groups.sats) : undefined,
         },
-        {
-          kind: 'alert',
-          level: 'NOTICE',
-          category: 'gps',
-          nodeId: nodeId ?? gpsLock.groups.id,
-          message: payload,
-          raw,
-          data: {
-            lat: Number(gpsLock.groups.lat),
-            lon: Number(gpsLock.groups.lon),
-            hdop: gpsLock.groups.hdop ? Number(gpsLock.groups.hdop) : undefined,
-            sats: gpsLock.groups.sats ? Number(gpsLock.groups.sats) : undefined,
-          },
-        },
-      ];
+      });
       return results;
     }
     if (GPS_LOST_REGEX.test(payload)) {
