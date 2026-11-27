@@ -22,6 +22,16 @@ import {
   SecurityUpdate,
 } from './fleet-admin.types';
 import { MeshtasticFrameEvent, MeshtasticFrameParser } from './meshtastic-frame-parser';
+import {
+  FleetSendReply,
+  isNodeMeshLine,
+  MESH_MESSAGE_BYTES,
+  NodeRoster,
+  parseFleetSendReply,
+  parseNodeRoster,
+  planNodeSend,
+  relayLineLength,
+} from './node-link';
 import { createParser, ProtocolKey } from './protocol-registry';
 import {
   deserializeSerialParseResult,
@@ -316,6 +326,9 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
   private frameParser?: MeshtasticFrameParser;
   private readonly meshNodeNames = new Map<number, string>();
   private localRadio: LocalRadioInfo = {};
+  private attachedNode?: NodeRoster;
+  private nodeRosterTimer?: NodeJS.Timeout;
+  private fleetSendWaiter?: (reply: FleetSendReply) => void;
   private radioConfig: Record<string, unknown> = {};
   private readonly fleetTx = new Map<
     number,
@@ -1031,6 +1044,7 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
       baudRate: this.connectionOptions?.baudRate,
       lastError: this.lastError,
       protocol: this.connectionOptions?.protocol,
+      attachedNode: this.attachedNode?.node,
     };
   }
 
@@ -1265,7 +1279,9 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
         this.connectionOptions?.hopLimit ?? this.configService.get<number>('serial.hopLimit');
 
       const isMeshtasticRadio = this.localRadio.num !== undefined;
-      if (isMeshtasticRadio && sendMode !== 'plain') {
+      if (this.attachedNode && !isMeshtasticRadio) {
+        await this.sendViaNode(this.attachedNode.node, line);
+      } else if (isMeshtasticRadio && sendMode !== 'plain') {
         await this.sendMeshtasticCommand(line, {
           wantAck: false,
           hopLimit: Number.isFinite(hopLimit) ? (hopLimit as number) : undefined,
@@ -1276,8 +1292,91 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
     }, isStopCommand);
   }
 
+  private async sendViaNode(attached: string, line: string): Promise<void> {
+    const plan = planNodeSend(attached, line);
+    for (const local of plan.lines) {
+      await this.writeBuffer(Buffer.from(`\n${local}\n`, 'utf8'));
+    }
+    if (plan.kind !== 'fleet') return;
+    const command = plan.fleetSend.slice(plan.fleetSend.indexOf(' ') + 1);
+    const target = plan.fleetSend.slice('FLEET_SEND:'.length, plan.fleetSend.indexOf(' '));
+    if (relayLineLength(attached, target, command) > MESH_MESSAGE_BYTES) {
+      this.logger.warn(
+        `${command.split(':')[0]} for ${target} fits one mesh message but is too long to be relayed; only nodes in range of ${attached} will get it`,
+      );
+    }
+    if (this.fleetSendWaiter) {
+      throw new BadRequestException(`Node ${attached} is still answering the last FLEET_SEND`);
+    }
+    const reply = await new Promise<FleetSendReply | undefined>((resolve) => {
+      const timer = setTimeout(() => {
+        this.fleetSendWaiter = undefined;
+        resolve(undefined);
+      }, 3000);
+      this.fleetSendWaiter = (r) => {
+        clearTimeout(timer);
+        this.fleetSendWaiter = undefined;
+        resolve(r);
+      };
+      this.writeBuffer(Buffer.from(`\n${plan.fleetSend}\n`, 'utf8')).catch((err) => {
+        clearTimeout(timer);
+        this.fleetSendWaiter = undefined;
+        this.lastError = err instanceof Error ? err.message : String(err);
+        resolve(undefined);
+      });
+    });
+    if (!reply) {
+      throw new BadRequestException(`Node ${attached} did not answer FLEET_SEND`);
+    }
+    if (reply.code !== 200) {
+      throw new BadRequestException(`Node ${attached}: FLEET_SEND ${reply.code} ${reply.message}`);
+    }
+  }
+
+  private async probeAttachedNode(port: SerialPortStream): Promise<void> {
+    if (this.port !== port || this.localRadio.num !== undefined) return;
+    await this.writeBuffer(Buffer.from('\nFLEET\n', 'utf8')).catch((err) =>
+      this.logger.warn(`Node roster request: ${err instanceof Error ? err.message : err}`),
+    );
+    if (!this.nodeRosterTimer) {
+      this.nodeRosterTimer = setInterval(() => void this.probeAttachedNode(port), 60 * 1000);
+    }
+  }
+
+  private handleNodeLine(line: string): boolean {
+    const roster = parseNodeRoster(line);
+    if (roster) {
+      if (this.attachedNode?.node !== roster.node) {
+        this.logger.log(`Plugged into node ${roster.node} over USB (${roster.peers.length} peers)`);
+      }
+      this.attachedNode = roster;
+      this.broadcastState();
+      return true;
+    }
+    if (line.startsWith('{"node":')) {
+      this.logger.warn(
+        `Node roster line not readable (${line.length} chars, ends "${line.slice(-60)}")`,
+      );
+      return true;
+    }
+    const reply = parseFleetSendReply(line);
+    if (reply) {
+      this.logger.log(`[NODE] FLEET_SEND:${reply.code} ${reply.message}`);
+      this.fleetSendWaiter?.(reply);
+      return true;
+    }
+    if (!this.attachedNode) return false;
+    return !isNodeMeshLine(line);
+  }
+
   private cleanup(): void {
     this.heldTextLines = undefined;
+    if (this.nodeRosterTimer) {
+      clearInterval(this.nodeRosterTimer);
+      this.nodeRosterTimer = undefined;
+    }
+    this.attachedNode = undefined;
+    this.fleetSendWaiter = undefined;
     if (this.radioHeartbeatTimer) {
       clearInterval(this.radioHeartbeatTimer);
       this.radioHeartbeatTimer = undefined;
@@ -1646,6 +1745,7 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
         if (this.localRadio.num !== undefined) return;
         const line = (event.data as string).trim();
         if (!line) return;
+        if (this.handleNodeLine(line)) return;
         if (this.heldTextLines) {
           this.heldTextLines.push(line);
           return;
@@ -1666,7 +1766,9 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
         'protobuf'
       ).toLowerCase() === 'plain';
     if (!plainMode) {
-      void this.identifyRadioWithRetry();
+      void this.identifyRadioWithRetry().then(() => this.probeAttachedNode(port));
+    } else {
+      void this.probeAttachedNode(port);
     }
 
     this.radioHeartbeatTimer = setInterval(() => {

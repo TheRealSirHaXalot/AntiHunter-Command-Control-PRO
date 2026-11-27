@@ -240,6 +240,29 @@ check('BLE_LONGRANGE sends 0 or 1 and rejects anything else', () => {
   assert.throws(() => buildCommandPayload({ target: '@ALL', name: 'BLE_LONGRANGE', params: [] }));
 });
 
+check('VIBSCAN_SET sends scan names and still takes numbers', () => {
+  assert.equal(
+    buildCommandPayload({
+      target: '@AH02',
+      name: 'VIBSCAN_SET',
+      params: ['1', 'target-scan', '60'],
+    }).line,
+    '@AH02 VIBSCAN_SET:1:target-scan:60',
+  );
+  assert.equal(
+    buildCommandPayload({ target: '@AH02', name: 'VIBSCAN_SET', params: ['1', 'PCAP', '0', '300'] })
+      .line,
+    '@AH02 VIBSCAN_SET:1:pcap:0:300',
+  );
+  assert.equal(
+    buildCommandPayload({ target: '@AH02', name: 'VIBSCAN_SET', params: ['1', '4', '60'] }).line,
+    '@AH02 VIBSCAN_SET:1:4:60',
+  );
+  assert.throws(() =>
+    buildCommandPayload({ target: '@AH02', name: 'VIBSCAN_SET', params: ['1', 'list-scan', '60'] }),
+  );
+});
+
 if (failed) {
   console.log(`${failed} failed`);
   process.exit(1);

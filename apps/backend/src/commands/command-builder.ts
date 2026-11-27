@@ -973,6 +973,18 @@ function handleSchedDel(params: string[]): string[] {
   return [index.toString()];
 }
 
+const VIBSCAN_MODE_NAMES = [
+  'none',
+  'device-scan',
+  'probe-scan',
+  'randomization-detection',
+  'target-scan',
+  'drone-detection',
+  'deauth',
+  'baseline',
+  'pcap',
+] as const;
+
 function handleVibScanSet(params: string[]): string[] {
   if (params.length < 3 || params.length > 5) {
     throw new BadRequestException(
@@ -986,11 +998,11 @@ function handleVibScanSet(params: string[]): string[] {
     }
     return value.toString();
   };
-  const output = [
-    int(params[0], 'enabled', 0, 1),
-    int(params[1], 'mode', 0, 8),
-    int(params[2], 'duration', 0, 65_535),
-  ];
+  const modeName = params[1].toLowerCase();
+  const mode = VIBSCAN_MODE_NAMES.includes(modeName as (typeof VIBSCAN_MODE_NAMES)[number])
+    ? modeName
+    : int(params[1], 'mode', 0, 8);
+  const output = [int(params[0], 'enabled', 0, 1), mode, int(params[2], 'duration', 0, 65_535)];
   if (params.length >= 4) {
     output.push(int(params[3], 'cooldown', 5, 86_400));
   }
