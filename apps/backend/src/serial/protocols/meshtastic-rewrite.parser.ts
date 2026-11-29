@@ -38,6 +38,7 @@ const DRONE_LOST_REGEX =
 const DEVICE_ROW_REGEX =
   /^(?:DEVICE:)?(?<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}|[0-9A-Fa-f]{12})\s+(?<band>[A-Za-z])\s+(?<rssi>-?\d+)(?:\s+C(?<channel>\d+))?(?:\s+N:(?<name>.+))?/i;
 const DEVICE_ROW_NODE_TTL_MS = 5000;
+const DEVICE_FRAME_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*DV(?<seq>\d+)\|(?<rows>.+)$/;
 
 const ANOMALY_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*ANOMALY-(?<kind>NEW|RETURN|RSSI):\s*(?<type>\w+)\s+(?<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})(?:\s+RSSI:(?<rssi>-?\d+)(?:dBm)?)?(?:\s+Old:(?<old>-?\d+)(?:dBm)?\s+New:(?<new>-?\d+)(?:dBm)?\s+Delta:(?<delta>-?\d+)(?:dBm)?)?(?:\s+Name:(?<name>.+))?/i;
@@ -365,11 +366,41 @@ export class MeshtasticRewriteParser implements SerialProtocolParser {
     return [detected, alert];
   }
 
+  private parseDeviceFrame(
+    payload: string,
+    nodeId: string | undefined,
+    raw: string,
+  ): SerialParseResult[] | null {
+    const m = DEVICE_FRAME_REGEX.exec(payload);
+    if (!m?.groups) return null;
+    const id = nodeId ?? m.groups.id;
+    const out: SerialParseResult[] = [];
+    for (const token of m.groups.rows.split('|')) {
+      const tilde = token.indexOf('~');
+      const b64 = tilde >= 0 ? token.slice(0, tilde) : token;
+      if (!/^[A-Za-z0-9+/]{11}$/.test(b64)) continue;
+      const bytes = Buffer.from(`${b64}=`, 'base64');
+      if (bytes.length < 8) continue;
+      const mac = Array.from(bytes.subarray(0, 6), (b) => b.toString(16).padStart(2, '0'))
+        .join(':')
+        .toUpperCase();
+      const band = bytes[6] & 0x80 ? 'B' : 'W';
+      const rssi = String(-(bytes[6] & 0x7f));
+      const channel = bytes[7] ? String(bytes[7]) : '';
+      const name = tilde >= 0 ? token.slice(tilde + 1) : '';
+      const message = `${id}: DEVICE:${mac} ${band} ${rssi}${channel ? ` C${channel}` : ''}${name ? ` N:${name}` : ''}`;
+      out.push(...this.deviceSeen(id, { mac, band, rssi, channel, name }, message, raw));
+    }
+    return out.length ? out : null;
+  }
+
   private parseDevice(
     payload: string,
     nodeId: string | undefined,
     raw: string,
   ): SerialParseResult[] | null {
+    const frame = this.parseDeviceFrame(payload, nodeId, raw);
+    if (frame) return frame;
     const m = DEVICE_REGEX.exec(payload);
     if (!m?.groups) return this.parseDeviceRow(payload, raw);
     const resolvedNodeId = nodeId ?? m.groups.id;

@@ -127,6 +127,31 @@ const FIRMWARE_MESSAGES: TestCase[] = [
     expectKinds: ['device-seen'],
   },
   {
+    name: 'DEVICE compact frame, Wi-Fi with channel and name',
+    input: 'AH5: DV3|qrvM3e7/SAY~HomeRouter',
+    expectKinds: ['device-seen'],
+    expectFields: {
+      kind: 'device-seen',
+      fields: {
+        nodeId: 'AH5',
+        mac: 'AA:BB:CC:DD:EE:FF',
+        rssi: -72,
+        type: 'WiFi',
+        channel: 6,
+        name: 'HomeRouter',
+      },
+    },
+  },
+  {
+    name: 'DEVICE compact frame, BLE row',
+    input: 'AH5: DV4|ESIzRFVm1QA',
+    expectKinds: ['device-seen'],
+    expectFields: {
+      kind: 'device-seen',
+      fields: { nodeId: 'AH5', mac: '11:22:33:44:55:66', rssi: -85, type: 'BLE' },
+    },
+  },
+  {
     name: 'DEVICE batch continuation row inherits batch node',
     input: 'DEVICE:11:22:33:44:55:77 B -70 N:Pixel 8',
     expectKinds: ['device-seen'],
