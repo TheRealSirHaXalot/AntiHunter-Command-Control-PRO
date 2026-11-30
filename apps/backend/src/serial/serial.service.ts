@@ -14,6 +14,7 @@ import { SerialPortStream } from '@serialport/stream';
 import { randomUUID } from 'crypto';
 import { Observable, Subject } from 'rxjs';
 
+import { DeviceResendTracker } from './device-resend';
 import {
   ChannelRoleName,
   ChannelView,
@@ -330,6 +331,8 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
   private attachedNode?: NodeRoster;
   private nodeRosterTimer?: NodeJS.Timeout;
   private fleetSendWaiter?: (reply: FleetSendReply) => void;
+  private readonly deviceResend = new DeviceResendTracker(Math.floor(Math.random() * 9000) + 1);
+  private deviceResendTimer?: NodeJS.Timeout;
   private radioConfig: Record<string, unknown> = {};
   private readonly fleetTx = new Map<
     number,
@@ -1290,7 +1293,54 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
       } else {
         await this.writeLine(line);
       }
+      if (!this.attachedNode || isMeshtasticRadio) this.noteDeviceCommand(line);
     }, isStopCommand);
+  }
+
+  private noteDeviceCommand(line: string): void {
+    const m = /^@(\S+)\s+(.+)$/.exec(line.trim());
+    if (!m) return;
+    const target = m[1].toUpperCase().replace(/^NODE_/, '');
+    this.deviceResend.commanded(target, m[2].trim(), Date.now());
+    if (!this.deviceResendTimer) {
+      this.deviceResendTimer = setInterval(() => void this.deviceResendTick(), 1000);
+    }
+  }
+
+  private noteDeviceLine(line: string): void {
+    if (this.attachedNode) return;
+    this.deviceResend.heard(line, Date.now());
+  }
+
+  private async deviceResendTick(): Promise<void> {
+    if (this.attachedNode) return;
+    const ask = this.deviceResend.nextAsk(Date.now());
+    if (ask.result === 'complete') {
+      this.logger.log(
+        `[FLEET DEV] ${ask.node} scan complete: ${ask.frames}/${ask.frames} frames, ${ask.rows} rows`,
+      );
+    } else if (ask.result === 'gave-up') {
+      this.logger.warn(
+        `[FLEET DEV] ${ask.node} scan incomplete: ${ask.missing} of ${ask.frames} frames never arrived, ${ask.rows} rows`,
+      );
+    } else if (ask.result === 'send') {
+      const [, round, frames] = ask.cmd.split(':');
+      try {
+        await this.queueCommandInternal({
+          id: randomUUID(),
+          target: `@${ask.node}`,
+          name: 'DEVICE_RESEND',
+          params: frames ? [round, frames] : [round],
+        });
+        this.logger.log(
+          `[FLEET DEV] ${ask.node} missing ${ask.missing} of ${ask.frames} frames, asked again: ${ask.cmd}`,
+        );
+      } catch (err) {
+        this.logger.warn(
+          `[FLEET DEV] ${ask.node} missing ${ask.missing} of ${ask.frames} frames, send failed: ${err instanceof Error ? err.message : err}`,
+        );
+      }
+    }
   }
 
   private async sendViaNode(attached: string, line: string): Promise<void> {
@@ -1378,6 +1428,11 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
     }
     this.attachedNode = undefined;
     this.fleetSendWaiter = undefined;
+    if (this.deviceResendTimer) {
+      clearInterval(this.deviceResendTimer);
+      this.deviceResendTimer = undefined;
+    }
+    this.deviceResend.reset();
     if (this.radioHeartbeatTimer) {
       clearInterval(this.radioHeartbeatTimer);
       this.radioHeartbeatTimer = undefined;
@@ -2036,11 +2091,12 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
         this.logger.debug({ text, from: nodeName, rssi }, 'Meshtastic text message');
         this.incoming$.next(text);
 
-        const parsed = text
+        const lines = text
           .split(/\r?\n/)
           .map((line) => line.trim())
-          .filter(Boolean)
-          .flatMap((line) => this.protocolParser.parseLine(line));
+          .filter(Boolean);
+        lines.forEach((line) => this.noteDeviceLine(line));
+        const parsed = lines.flatMap((line) => this.protocolParser.parseLine(line));
         if (parsed.length > 0) {
           this.logger.debug({ parsed }, 'Parsed protobuf text events');
           parsed.forEach((event) => this.parsed$.next(event));
@@ -2716,6 +2772,7 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
         }
       }
 
+      this.noteDeviceLine(coreContent);
       this.incoming$.next(part);
       try {
         const parsed = this.protocolParser.parseLine(part);

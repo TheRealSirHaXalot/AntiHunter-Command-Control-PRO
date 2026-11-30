@@ -47,6 +47,7 @@ const COMMAND_HANDLERS = new Map<string, CommandHandler>([
   ['CONFIG_NODEID', handleConfigNodeId],
   ['SCAN_START', handleScanStart],
   ['DEVICE_SCAN_START', handleDeviceScanStart],
+  ['DEVICE_RESEND', handleDeviceResend],
   ['DRONE_START', handleTimedCommand],
   ['DEAUTH_START', handleTimedCommand],
   ['RANDOMIZATION_START', handleRandomizationStart],
@@ -155,6 +156,7 @@ const SINGLE_NODE_COMMANDS = new Set<string>([
   'AUTOERASE_ENABLE',
   'AUTOERASE_DISABLE',
   'CALIBRATE',
+  'DEVICE_RESEND',
 ]);
 
 export function buildCommandPayload(input: CommandBuildInput): CommandBuildOutput {
@@ -346,6 +348,23 @@ function handleDeviceScanStart(params: string[]): string[] {
     }
   }
   return output;
+}
+
+function handleDeviceResend(params: string[]): string[] {
+  if (params.length < 1 || params.length > 2) {
+    throw new BadRequestException(
+      'DEVICE_RESEND expects a request number and optional comma-separated message numbers.',
+    );
+  }
+  const round = params[0].trim();
+  if (!/^\d{1,4}$/.test(round) || Number(round) < 1) {
+    throw new BadRequestException('DEVICE_RESEND request number must be 1-9999.');
+  }
+  const frames = (params[1] ?? '').trim();
+  if (frames && !/^\d{1,4}(,\d{1,4})*$/.test(frames)) {
+    throw new BadRequestException('DEVICE_RESEND message numbers must be like 4,9,12.');
+  }
+  return [round, frames];
 }
 
 function handleTimedCommand(params: string[]): string[] {
