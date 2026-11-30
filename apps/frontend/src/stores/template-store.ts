@@ -26,8 +26,8 @@ export const DEFAULT_TEMPLATES: CommandTemplate[] = [
     label: 'WiFi Scan - 60s',
     commandName: 'SCAN_START',
     target: '@ALL',
-    params: ['0', '60', '1..14'],
-    description: 'Start a 60 second WiFi scan across channels 1..14.',
+    params: ['0', '60', '1-14'],
+    description: 'Start a 60 second WiFi scan across channels 1 to 14.',
     builtIn: true,
   },
   {

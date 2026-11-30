@@ -122,7 +122,16 @@ function createFormState(
 
 function buildCommandParams(command: CommandDefinition, form: CommandFormState): string[] {
   const parts = command.parameters
-    .map((param) => (form.paramValues[param.key] ?? '').trim())
+    .map((param) => {
+      const value = (form.paramValues[param.key] ?? '').trim();
+      if (param.type === 'channels') return value.replace(/-/g, '..');
+      if (param.type === 'pipeList')
+        return value
+          .split(/[\s,|]+/)
+          .filter(Boolean)
+          .join('|');
+      return value;
+    })
     .filter((value) => value.length > 0);
 
   if (command.allowForever && form.includeForever) {
@@ -172,7 +181,7 @@ function normalizeParamValue(param: CommandParameter, raw: string): string {
     case 'channels':
       return raw.replace(/\s+/g, '');
     case 'pipeList':
-      return raw.replace(/\s+/g, '').toUpperCase();
+      return raw.toUpperCase();
     case 'text':
     default:
       return raw.trim();
