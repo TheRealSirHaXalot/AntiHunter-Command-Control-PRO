@@ -402,8 +402,10 @@ test('PCAP_AUTO and SD_REPAIR', () => {
   rejects('@ALL', 'SD_REPAIR', ['MAYBE']);
 });
 
-test('CONFIG_BAND is not on the main firmware dispatcher', () => {
-  rejects('@AH01', 'CONFIG_BAND', ['2']);
+test('CONFIG_BAND sends the band mode and rejects a bad one', () => {
+  assert.equal(line('@AHC5', 'CONFIG_BAND', ['2']), '@AHC5 CONFIG_BAND:2');
+  rejects('@AHC5', 'CONFIG_BAND', ['3']);
+  rejects('@AHC5', 'CONFIG_BAND');
 });
 
 test('SCHED_ADD options reject a newline that would inject a second command', () => {
