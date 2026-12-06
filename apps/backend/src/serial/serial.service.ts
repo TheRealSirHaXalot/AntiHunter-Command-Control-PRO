@@ -1298,7 +1298,7 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
   }
 
   private noteDeviceCommand(line: string): void {
-    const m = /^@(\S+)\s+(.+)$/.exec(line.trim());
+    const m = /^@(\S+)\s+(\S.*)$/.exec(line.trim());
     if (!m) return;
     const target = m[1].toUpperCase().replace(/^NODE_/, '');
     this.deviceResend.commanded(target, m[2].trim(), Date.now());

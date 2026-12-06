@@ -68,7 +68,7 @@ export function relayLineLength(origin: string, nodeId: string, command: string)
 }
 
 export function planNodeSend(attached: string, line: string): NodeSendPlan {
-  const m = /^@(\S+)\s+(.+)$/.exec(line.trim());
+  const m = /^@(\S+)\s+(\S.*)$/.exec(line.trim());
   if (!m) throw new Error(`Bad command line: ${line}`);
   const target = m[1].toUpperCase().replace(/^NODE_/, '');
   const command = m[2].trim();
