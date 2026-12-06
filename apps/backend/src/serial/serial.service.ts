@@ -56,14 +56,16 @@ import { SerialConfigService } from './serial-config.service';
 import { SERIAL_DELIMITER_CANDIDATES } from './serial.config.defaults';
 import { SerialConnectionOptions, SerialState } from './serial.interfaces';
 import { SerialParseResult, SerialProtocolParser } from './serial.types';
-import { buildCommandPayload } from '../commands/command-builder';
+import { buildCommandPayload, redactCommandParams } from '../commands/command-builder';
 
 const Binding = resolveBinding();
 const dynamicImport = new Function('specifier', 'return import(specifier);') as <TModule>(
   specifier: string,
 ) => Promise<TModule>;
 
-type MeshProtoModule = typeof import('@meshtastic/protobufs');
+type MeshProtoModule = typeof import('@meshtastic/protobufs', {
+  with: { 'resolution-mode': 'import' },
+});
 let meshProtoModulePromise: Promise<MeshProtoModule> | null = null;
 
 function resolveBinding(): AutoDetectTypes {
@@ -1268,7 +1270,10 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
     });
     const line = request.line ?? built.line;
 
-    this.logger.debug(`Queueing command line: ${line}`);
+    const sensitive = redactCommandParams(built.name, built.params) !== built.params;
+    this.logger.debug(
+      `Queueing command line: ${sensitive ? `${built.target} ${built.name}:***` : line}`,
+    );
 
     const isStopCommand = built.name === 'STOP';
     if (isStopCommand) {
@@ -2970,7 +2975,7 @@ function sanitizeLine(value: string): string {
   }
 
   // Strip Meshtastic TEXTMSG channel prefix: "0:" or "1 :" (channel 0-7)
-  const chanMatch = /^\s*(\d)\s*:\s*(.+)$/.exec(cleaned);
+  const chanMatch = /^\s*(\d)\s*:\s*([\s\S]+)$/.exec(cleaned);
   if (chanMatch && chanMatch[1].length === 1 && Number(chanMatch[1]) <= 7) {
     cleaned = chanMatch[2].trim();
   }
