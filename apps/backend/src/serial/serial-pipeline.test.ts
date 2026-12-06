@@ -321,6 +321,13 @@ const FIRMWARE_MESSAGES: TestCase[] = [
     expectFields: { kind: 'command-result', fields: { command: 'SUMMARY' } },
   },
   {
+    name: 'SUMMARY with campaign and unsaved SD records',
+    input:
+      'AH5: SUMMARY: Mode:WiFi Scan:IDLE Dev:128 Tgt:2 Hits:37 Inc:0 Camp:Site1 NotSaved:5 Up:00:12:05',
+    expectKinds: ['node-telemetry', 'command-result'],
+    expectFields: { kind: 'node-telemetry', fields: { campaign: 'Site1' } },
+  },
+  {
     name: 'CONFIG_ACK failure',
     input: 'AH5: CONFIG_ACK:RSSI:INVALID_RANGE',
     expectKinds: ['command-ack'],
