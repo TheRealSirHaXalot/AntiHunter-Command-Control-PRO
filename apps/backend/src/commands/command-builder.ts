@@ -274,7 +274,7 @@ const CSI_START_FLAGS = new Set([
 ]);
 const CSI_ONOFF = new Set(['ON', 'OFF']);
 
-const SINGLE_NODE_COMMANDS = new Set<string>(['CONFIG_NODEID', 'FACTORY_RESET']);
+const SINGLE_NODE_COMMANDS = new Set<string>(['CONFIG_NODEID', 'FACTORY_RESET', 'CALIBRATE']);
 
 export function buildCommandPayload(input: CommandBuildInput): CommandBuildOutput {
   const target = normalizeTarget(input.target);

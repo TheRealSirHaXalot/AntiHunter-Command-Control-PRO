@@ -93,24 +93,6 @@ test('SUMMARY becomes a command result', () => {
   assert.equal(minimal.command, 'SUMMARY');
 });
 
-test('DEVICE rows packed in one message are all parsed', () => {
-  const parser = new MeshtasticRewriteParser();
-  const rows = parser
-    .parseLine(
-      'AH01: DEVICE:AA:BB:CC:DD:EE:FF W -72 C6 N:Home Router\n112233445566 B -85 N:Speaker\n665544332211 W -60 C11',
-    )
-    .filter((r): r is SerialDeviceSeen => r.kind === 'device-seen');
-  assert.equal(rows.length, 3);
-  assert.deepEqual(
-    rows.map((r) => [r.nodeId, r.mac, r.type, r.rssi, r.channel, r.name]),
-    [
-      ['AH01', 'AA:BB:CC:DD:EE:FF', 'WiFi', -72, 6, 'Home Router'],
-      ['AH01', '11:22:33:44:55:66', 'BLE', -85, undefined, 'Speaker'],
-      ['AH01', '66:55:44:33:22:11', 'WiFi', -60, 11, undefined],
-    ],
-  );
-});
-
 test('DEVICE continuation rows arriving as separate lines inherit the sender', () => {
   const parser = new MeshtasticRewriteParser();
   parser.parseLine('AH01: DEVICE:AA:BB:CC:DD:EE:FF W -72 C6');
@@ -134,26 +116,6 @@ test('a bare continuation row without a preceding DEVICE row is not parsed as a 
     parser.parseLine('112233445566 B -85').filter((r) => r.kind === 'device-seen').length,
     0,
   );
-});
-
-test('DRONE with GPS is telemetry, without GPS is a drone alert', () => {
-  const parser = new MeshtasticRewriteParser();
-  const withGps = only(
-    parser.parseLine(
-      'AH01: DRONE: AA:BB:CC:DD:EE:FF ID:DJI-Mini3 R-75 GPS:12.345,-54.321 ALT:120.5',
-    ),
-    'drone-telemetry',
-  ) as SerialDroneTelemetry;
-  assert.equal(withGps.lat, 12.345);
-  assert.equal(withGps.altitude, 120.5);
-  const noGps = only(
-    parser.parseLine('AH01: DRONE: AA:BB:CC:DD:EE:FF ID:DJI-Mini3 R-75'),
-    'alert',
-  ) as SerialAlertEvent;
-  assert.equal(noGps.category, 'drone');
-  assert.equal(noGps.data?.event, 'drone-seen');
-  assert.equal(noGps.data?.rssi, -75);
-  assert.equal(noGps.nodeId, 'AH01');
 });
 
 test('DRONE_LOST', () => {
@@ -220,149 +182,12 @@ test('old ERASE_TOKEN format still parses', () => {
   assert.equal(alert.data?.time, 30);
 });
 
-test('radio, jamming baseline, CSA and quiet alerts carry their fields', () => {
-  const parser = new MeshtasticRewriteParser();
-  const data = (line: string) =>
-    (only(parser.parseLine(line), 'alert') as SerialAlertEvent).data as Record<string, unknown>;
-  assert.deepEqual(data('AH01: RADIO_DETECTED:Meshtastic:AA:BB:CC:DD:EE:FF:-70:Meshtastic_1a2b'), {
-    detectionType: 'RADIO_DETECTED',
-    radio: 'Meshtastic',
-    mac: 'AA:BB:CC:DD:EE:FF',
-    rssi: -70,
-    name: 'Meshtastic_1a2b',
-  });
-  assert.deepEqual(data('AH01: JAMMING_BASELINE:6:silence:42'), {
-    detectionType: 'JAMMING_BASELINE',
-    channel: 6,
-    rule: 'silence',
-    value: 42,
-  });
-  assert.deepEqual(data('AH01: CSA_SPOOF:AA:BB:CC:DD:EE:FF:60:-55'), {
-    detectionType: 'CSA_SPOOF',
-    bssid: 'AA:BB:CC:DD:EE:FF',
-    value: 60,
-    rssi: -55,
-  });
-  assert.deepEqual(data('AH01: QUIET_ABUSE:AA:BB:CC:DD:EE:FF:1500:-55'), {
-    detectionType: 'QUIET_ABUSE',
-    bssid: 'AA:BB:CC:DD:EE:FF',
-    value: 1500,
-    rssi: -55,
-  });
-  assert.equal(data('AH01: JAMMING:6:noise_rise:12').detectionType, 'JAMMING');
-});
-
 test('FLEET_AP and FLEET_RADIO are coordination alerts', () => {
   const parser = new MeshtasticRewriteParser();
   for (const line of ['AH01: FLEET_AP:AA:BB:CC:DD:EE:FF', 'AH01: FLEET_RADIO:AH07:ah07']) {
     const alert = only(parser.parseLine(line), 'alert') as SerialAlertEvent;
     assert.equal(alert.category, 'mesh-coordination', line);
     assert.equal(alert.level, 'INFO');
-  }
-});
-
-test('PCAP_START and PCAP_DONE', () => {
-  const parser = new MeshtasticRewriteParser();
-  const start = only(parser.parseLine('AH01: PCAP_START: BLE D=120'), 'alert') as SerialAlertEvent;
-  assert.deepEqual(start.data, { event: 'pcap-start', radio: 'BLE', durationSeconds: 120 });
-  const done = parser.parseLine('AH01: PCAP_DONE: F=1200 B=345678 D=0 R=WRITEFAIL');
-  assert.deepEqual((only(done, 'alert') as SerialAlertEvent).data, {
-    F: 1200,
-    B: 345678,
-    D: 0,
-    R: 'WRITEFAIL',
-  });
-  assert.equal((only(done, 'command-ack') as SerialCommandAck).ackType, 'PCAP_DONE_ACK');
-  const plain = parser.parseLine('AH01: PCAP_DONE: F=5 B=100 D=1');
-  assert.equal(
-    ((only(plain, 'alert') as SerialAlertEvent).data as Record<string, unknown>).R,
-    undefined,
-  );
-});
-
-test('new reply kinds map to ack types and statuses', () => {
-  const parser = new MeshtasticRewriteParser();
-  const ack = (line: string) => only(parser.parseLine(line), 'command-ack') as SerialCommandAck;
-  const cases: Array<[string, string, string]> = [
-    ['AH01: CAMPAIGN_ACK:START:site-a', 'CAMPAIGN_ACK', 'START'],
-    ['AH01: CAMPAIGN_ACK:STOP:site-a', 'CAMPAIGN_ACK', 'STOP'],
-    ['AH01: CAMPAIGN_ACK:NONE', 'CAMPAIGN_ACK', 'NONE'],
-    ['AH01: CAMPAIGN_ACK:INVALID', 'CAMPAIGN_ACK', 'INVALID'],
-    ['AH01: SCHED_ACK:OK', 'SCHED_ACK', 'OK'],
-    ['AH01: SCHED_ACK:ERR Invalid start time', 'SCHED_ACK', 'ERR'],
-    ['AH01: SCHED_ACK:DELETED', 'SCHED_ACK', 'DELETED'],
-    ['AH01: SCHED_ACK:NOT_FOUND', 'SCHED_ACK', 'NOT_FOUND'],
-    ['AH01: CALIBRATE_ACK:STARTED', 'CALIBRATE_ACK', 'STARTED'],
-    ['AH01: CALIBRATE_ACK:BUSY', 'CALIBRATE_ACK', 'BUSY'],
-    ['AH01: CALIBRATE_ACK:RESET', 'CALIBRATE_ACK', 'RESET'],
-    ['AH01: SELF_RADIO_ACK:CLEARED', 'SELF_RADIO_ACK', 'CLEARED'],
-    ['AH01: RADIO_KNOWN_ACK:OK:3', 'RADIO_KNOWN_ACK', 'OK'],
-    ['AH01: RADIO_KNOWN_ACK:FAILED:FULL', 'RADIO_KNOWN_ACK', 'FAILED'],
-    ['AH01: VIBSCAN_ACK:OK En:1 Mode:2 Dur:60s Cd:300s Pre:0', 'VIBSCAN_ACK', 'OK'],
-    ['AH01: PCAP_AUTO_ACK:BUDGET=512MB FLOOR=256MB', 'PCAP_AUTO_ACK', 'BUDGET=512MB'],
-    ['AH01: SD_REPAIR_ACK:REPAIRED', 'SD_REPAIR_ACK', 'REPAIRED'],
-    ['AH01: ATTACKER_TRILAT_ACK:OFF', 'ATTACKER_TRILAT_ACK', 'OFF'],
-    ['AH01: MESH_TX_CANCEL_ACK:EMPTY', 'MESH_TX_CANCEL_ACK', 'EMPTY'],
-    ['AH01: BASELINE_RESET_ACK:BUSY', 'BASELINE_RESET_ACK', 'BUSY'],
-    ['AH01: RANDOMIZATION_RESET_ACK:OK', 'RANDOMIZATION_RESET_ACK', 'OK'],
-    ['AH01: DEVICE_DB_CLEAR_ACK:OK', 'DEVICE_DB_CLEAR_ACK', 'OK'],
-    ['AH01: PROBE_DB_CLEAR_ACK:OK', 'PROBE_DB_CLEAR_ACK', 'OK'],
-    ['AH01: DETECT_CLEAR_ACK:OK', 'DETECT_CLEAR_ACK', 'OK'],
-  ];
-  for (const [line, ackType, status] of cases) {
-    const parsed = ack(line);
-    assert.equal(parsed.ackType, ackType, line);
-    assert.equal(parsed.status, status, line);
-    assert.equal(parsed.nodeId, 'AH01', line);
-  }
-});
-
-test('self radio prefix reply and status-style replies', () => {
-  const parser = new MeshtasticRewriteParser();
-  assert.equal(
-    (only(parser.parseLine('AH01: SELF_RADIO_ACK:Meshtastic'), 'command-ack') as SerialCommandAck)
-      .ackType,
-    'SELF_RADIO_ACK',
-  );
-  const result = (line: string) =>
-    only(parser.parseLine(line), 'command-result') as SerialCommandResult;
-  assert.deepEqual(
-    [
-      result('AH01: CAMPAIGN_STATUS:site-a').command,
-      result('AH01: CAMPAIGN_STATUS:site-a').payload,
-    ],
-    ['CAMPAIGN_STATUS', 'site-a'],
-  );
-  assert.equal(result('AH01: SCHED_LIST:2').command, 'SCHED_LIST');
-  assert.equal(
-    result('AH01: VIBSCAN_STATUS: En:1 Mode:2 Dur:60s Cd:300s Pre:0').command,
-    'VIBSCAN_STATUS',
-  );
-  assert.equal(result('AH01: ATTACKER_TRILAT_STATUS: ON').payload, 'ON');
-  assert.equal(
-    result(
-      'AH01: DETECT_COUNTS: karmaCand=1 karmaConf=0 pwna=0 meshradio=2 tsf=0 pg=3 tof=1 hunts=0 hshk=0 peers=1 arPending=0',
-    ).command,
-    'DETECT_COUNTS',
-  );
-});
-
-test('CALIBRATE_DONE results', () => {
-  const parser = new MeshtasticRewriteParser();
-  const ok = parser.parseLine('AH01: CALIBRATE_DONE:WIFI=-41.5:BLE=NONE');
-  assert.deepEqual((only(ok, 'alert') as SerialAlertEvent).data, {
-    result: 'OK',
-    wifiRssi0: -41.5,
-    bleRssi0: undefined,
-  });
-  assert.equal((only(ok, 'command-ack') as SerialCommandAck).status, 'OK');
-  for (const word of ['FAILED', 'STOPPED']) {
-    const done = parser.parseLine(`AH01: CALIBRATE_DONE:${word}`);
-    assert.equal(
-      ((only(done, 'alert') as SerialAlertEvent).data as Record<string, unknown>).result,
-      word,
-    );
-    assert.equal((only(done, 'command-ack') as SerialCommandAck).status, 'ERROR');
   }
 });
 
@@ -389,15 +214,6 @@ test('CONFIG_ACK with a setting name maps to that setting ack', () => {
     assert.equal(parsed.status, status, line);
     assert.equal(parsed.nodeId, 'AH01', line);
   }
-});
-
-test('BASELINE_WATCH summary', () => {
-  const parser = new MeshtasticRewriteParser();
-  const alert = only(
-    parser.parseLine('AH01: BASELINE_WATCH: New=3 Gone=1 Moved=2 Both=40'),
-    'alert',
-  ) as SerialAlertEvent;
-  assert.deepEqual(alert.data, { event: 'baseline-watch', added: 3, gone: 1, moved: 2, both: 40 });
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

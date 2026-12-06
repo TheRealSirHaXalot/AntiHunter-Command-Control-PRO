@@ -354,6 +354,8 @@ test('CALIBRATE mac:meters', () => {
   rejects('@AH01', 'CALIBRATE', ['AA:BB:CC:DD:EE:FF', '0.4']);
   rejects('@AH01', 'CALIBRATE', ['AA:BB:CC:DD:EE:FF', '101']);
   rejects('@AH01', 'CALIBRATE', ['AA:BB:CC', '5']);
+  rejects('@AH01', 'CALIBRATE', ['T-00A3', '5']);
+  rejects('@ALL', 'CALIBRATE', ['AA:BB:CC:DD:EE:FF', '5']);
 });
 
 test('VIBSCAN_SET on:scan:secs[:cooldown[:interrupt]]', () => {
