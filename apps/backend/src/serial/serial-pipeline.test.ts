@@ -425,6 +425,42 @@ const FIRMWARE_MESSAGES: TestCase[] = [
     expectFields: { kind: 'command-ack', fields: { ackType: 'RADIO_KNOWN_ACK', status: 'ERROR' } },
   },
   {
+    name: 'SELF_RADIO_ACK set ok',
+    input: 'AH5: SELF_RADIO_ACK:OK',
+    expectKinds: ['command-ack'],
+    expectFields: { kind: 'command-ack', fields: { ackType: 'SELF_RADIO_SET_ACK', status: 'OK' } },
+  },
+  {
+    name: 'SELF_RADIO_ACK set invalid',
+    input: 'AH5: SELF_RADIO_ACK:INVALID',
+    expectKinds: ['command-ack'],
+    expectFields: {
+      kind: 'command-ack',
+      fields: { ackType: 'SELF_RADIO_SET_ACK', status: 'ERROR' },
+    },
+  },
+  {
+    name: 'SELF_RADIO_ACK cleared',
+    input: 'AH5: SELF_RADIO_ACK:CLEARED',
+    expectKinds: ['command-ack'],
+    expectFields: {
+      kind: 'command-ack',
+      fields: { ackType: 'SELF_RADIO_CLEAR_ACK', status: 'OK' },
+    },
+  },
+  {
+    name: 'SELF_RADIO_ACK get prefix',
+    input: 'AH5: SELF_RADIO_ACK:Meshtastic',
+    expectKinds: ['command-result'],
+    expectFields: { kind: 'command-result', fields: { command: 'SELF_RADIO_GET' } },
+  },
+  {
+    name: 'SELF_RADIO_ACK get none',
+    input: 'AH5: SELF_RADIO_ACK:NONE',
+    expectKinds: ['command-result'],
+    expectFields: { kind: 'command-result', fields: { command: 'SELF_RADIO_GET' } },
+  },
+  {
     name: 'JAMMING_BASELINE silence',
     input: 'AH5: JAMMING_BASELINE:6:silence:42',
     expectKinds: ['alert'],

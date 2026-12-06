@@ -126,6 +126,7 @@ const BATTERY_SAVER_EVENT_REGEX =
 const VIBSCAN_ACK_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*VIBSCAN_ACK:(?<status>[A-Z_]+)(?<rest>.*)$/i;
 const RESULT_REPLY_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*(?<kind>VIBSCAN_STATUS|ATTACKER_TRILAT_STATUS|DETECT_COUNTS|DETECT_JSON_LEN|SCHED_LIST):\s*(?<body>.*)$/i;
+const SELF_RADIO_ACK_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*SELF_RADIO_ACK:(?<value>\S+)\s*$/i;
 const GENERIC_ACK_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*(?<kind>[A-Z][A-Z0-9_]*_ACK):(?<status>[^\s:]*)(?<rest>.*)$/i;
 const ACK_FAILURE_REGEX = /^(INVALID|DENIED|FAIL|FAILED|ERR|ERROR|NOT_FOUND|NOT_RUNNING|BUSY)/i;
@@ -2018,6 +2019,29 @@ export class MeshtasticRewriteParser implements SerialProtocolParser {
         return [{ kind: 'command-result', nodeId: id, command: 'CALIBRATE', payload, raw }];
       }
       return [{ kind: 'command-ack', nodeId: id, ackType: 'CALIBRATE_ACK', status: 'ERROR', raw }];
+    }
+    const selfRadio = SELF_RADIO_ACK_REGEX.exec(payload);
+    if (selfRadio?.groups) {
+      const id = nodeId ?? selfRadio.groups.id;
+      const value = selfRadio.groups.value.trim();
+      const upper = value.toUpperCase();
+      if (upper === 'OK' || upper === 'INVALID') {
+        return [
+          {
+            kind: 'command-ack',
+            nodeId: id,
+            ackType: 'SELF_RADIO_SET_ACK',
+            status: upper === 'OK' ? 'OK' : 'ERROR',
+            raw,
+          },
+        ];
+      }
+      if (upper === 'CLEARED') {
+        return [
+          { kind: 'command-ack', nodeId: id, ackType: 'SELF_RADIO_CLEAR_ACK', status: 'OK', raw },
+        ];
+      }
+      return [{ kind: 'command-result', nodeId: id, command: 'SELF_RADIO_GET', payload, raw }];
     }
     const generic = GENERIC_ACK_REGEX.exec(payload);
     if (generic?.groups) {

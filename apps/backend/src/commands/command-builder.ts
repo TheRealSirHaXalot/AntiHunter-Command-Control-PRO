@@ -124,6 +124,9 @@ const COMMAND_HANDLERS = new Map<string, CommandHandler>([
   ['RADIO_KNOWN_ADD', handleRadioKnownAdd],
   ['RADIO_KNOWN_DEL', handleRadioKnownDel],
   ['RADIO_KNOWN_CLEAR', expectNoParams],
+  ['SELF_RADIO_SET', handleSelfRadioSet],
+  ['SELF_RADIO_CLEAR', expectNoParams],
+  ['SELF_RADIO_GET', expectNoParams],
 ]);
 
 const MESH_RADIO_TYPES = new Map([
@@ -131,6 +134,7 @@ const MESH_RADIO_TYPES = new Map([
   ['MESHCORE', 'MeshCore'],
 ]);
 const MESH_RADIO_NAME_PATTERN = /^[\x20-\x7E]{1,31}$/;
+const SELF_RADIO_PREFIX_PATTERN = /^[\x21-\x7E]{1,12}$/;
 
 const CAMPAIGN_NAME_PATTERN = /^[A-Za-z0-9_-]{1,23}$/;
 const SCHED_AT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
@@ -284,6 +288,16 @@ function handleRadioKnownAdd(params: string[]): string[] {
     throw new BadRequestException('Radio name must be 1-31 printable characters.');
   }
   return name ? [mac, radio, name] : [mac, radio];
+}
+
+function handleSelfRadioSet(params: string[]): string[] {
+  const prefix = params[0]?.trim() ?? '';
+  if (params.length !== 1 || !SELF_RADIO_PREFIX_PATTERN.test(prefix)) {
+    throw new BadRequestException(
+      'SELF_RADIO_SET expects a name prefix of 1-12 characters with no spaces.',
+    );
+  }
+  return [prefix];
 }
 
 function handleRadioKnownDel(params: string[]): string[] {

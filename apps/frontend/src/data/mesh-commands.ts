@@ -1035,6 +1035,40 @@ export const MESH_COMMANDS: CommandDefinition[] = [
     examples: [{ target: '@NODE_22', params: [] }],
   },
   {
+    name: 'SELF_RADIO_SET',
+    group: 'Sentinel',
+    description:
+      "Set the Bluetooth name prefix of the node's own mesh radio. The node stops alerting on it.",
+    defaultTarget: '@NODE_22',
+    parameters: [
+      {
+        key: 'prefix',
+        label: 'Name prefix',
+        type: 'text',
+        placeholder: 'Meshtastic',
+        required: true,
+        helper: '1-12 characters, no spaces.',
+      },
+    ],
+    examples: [{ target: '@NODE_22', params: ['Meshtastic'] }],
+  },
+  {
+    name: 'SELF_RADIO_GET',
+    group: 'Sentinel',
+    description: "Show the node's own radio name prefix.",
+    defaultTarget: '@NODE_22',
+    parameters: [],
+    examples: [{ target: '@NODE_22', params: [] }],
+  },
+  {
+    name: 'SELF_RADIO_CLEAR',
+    group: 'Sentinel',
+    description: "Forget the node's own radio name prefix.",
+    defaultTarget: '@NODE_22',
+    parameters: [],
+    examples: [{ target: '@NODE_22', params: [] }],
+  },
+  {
     name: 'CSI_MOTION_START',
     group: 'Sentinel',
     description: 'Start CSI motion detection.',

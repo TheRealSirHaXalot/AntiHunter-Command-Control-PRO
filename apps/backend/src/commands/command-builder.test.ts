@@ -166,6 +166,29 @@ check('reset and clear commands send no parameters', () => {
   }
 });
 
+check('SELF_RADIO commands build the firmware lines', () => {
+  assert.equal(
+    buildCommandPayload({ target: '@AHC5', name: 'SELF_RADIO_SET', params: ['Meshtastic'] }).line,
+    '@AHC5 SELF_RADIO_SET:Meshtastic',
+  );
+  assert.equal(
+    buildCommandPayload({ target: '@AHC5', name: 'SELF_RADIO_GET', params: [] }).line,
+    '@AHC5 SELF_RADIO_GET',
+  );
+  assert.equal(
+    buildCommandPayload({ target: '@AHC5', name: 'SELF_RADIO_CLEAR', params: [] }).line,
+    '@AHC5 SELF_RADIO_CLEAR',
+  );
+});
+
+check('SELF_RADIO_SET rejects spaces, empty and over-long prefixes', () => {
+  for (const prefix of ['My Radio', '', 'ABCDEFGHIJKLM']) {
+    assert.throws(() =>
+      buildCommandPayload({ target: '@AHC5', name: 'SELF_RADIO_SET', params: [prefix] }),
+    );
+  }
+});
+
 check('RADIO_KNOWN_ADD normalizes MAC and radio type, keeps the name', () => {
   assert.equal(
     buildCommandPayload({
