@@ -495,7 +495,8 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
               Number.isFinite(triLat) &&
               Number.isFinite(triLon) &&
               !(triLat === 0 && triLon === 0);
-            if (macFromData && hasValidTriangulationPosition && event.nodeId) {
+            const isNodeReading = triData.stage === undefined;
+            if (macFromData && isNodeReading && hasValidTriangulationPosition && event.nodeId) {
               const macString = String(macFromData);
               const isTriangulationActive = this.triangulationSessionService.isActive(
                 macString,
@@ -595,6 +596,7 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
                     `confidence=${confidence?.toFixed(2)} uncertainty=${uncertainty?.toFixed(1)}m`,
                 );
 
+                await this.ensureTriangulatedTarget(macString, siteId);
                 await this.targetsService
                   .applyTrackingEstimate(
                     macString,
@@ -636,8 +638,8 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
               );
               // T_C is informational - T_F should be the primary update
               // Only apply if we haven't received T_F yet
-              void this.targetsService
-                .applyTrackingEstimate(macString, lat, lon, siteId)
+              void this.ensureTriangulatedTarget(macString, siteId)
+                .then(() => this.targetsService.applyTrackingEstimate(macString, lat, lon, siteId))
                 .catch((error) =>
                   this.logger.warn(
                     `Failed to apply T_C result for ${macString}: ${
@@ -865,6 +867,18 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
             ),
           );
         break;
+    }
+  }
+
+  private async ensureTriangulatedTarget(mac: string, siteId: string | null): Promise<void> {
+    try {
+      await this.targetsService.ensureTargetExists(mac, siteId);
+    } catch (error) {
+      this.logger.warn(
+        `Failed to ensure target exists for ${mac}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
     }
   }
 
