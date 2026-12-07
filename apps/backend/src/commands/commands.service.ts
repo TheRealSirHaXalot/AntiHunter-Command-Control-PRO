@@ -23,7 +23,9 @@ const ACK_TO_COMMAND: Record<string, string | string[]> = {
   BASELINE_ACK: 'BASELINE_START',
   TRIANGULATE_ACK: 'TRIANGULATE_START',
   TRIANGULATE_STOP_ACK: 'TRIANGULATE_STOP',
-  ERASE_ACK: 'ERASE_FORCE',
+  ERASE_ACK: ['ERASE_FORCE', 'ERASE_CANCEL'],
+  ERASE_CANCEL_ACK: 'ERASE_CANCEL',
+  ERASE_TOKEN: 'ERASE_REQUEST',
   CHANNELS_ACK: 'CONFIG_CHANNELS',
   TARGETS_ACK: 'CONFIG_TARGETS',
   AUTOERASE_ACK: 'AUTOERASE_ENABLE',
@@ -572,8 +574,30 @@ export class CommandsService {
     if (['COMPLETE', 'STOPPED', 'OK', 'FINISHED'].includes(normalized)) {
       return 'OK';
     }
-    if (['ERROR', 'FAILED', 'TIMEOUT'].includes(normalized)) {
+    if (
+      [
+        'ERROR',
+        'FAILED',
+        'TIMEOUT',
+        'DENIED',
+        'DENIED_NO_PSK',
+        'SET_KEY_FIRST',
+        'BAD_TIER',
+        'BAD_FORMAT',
+        'INVALID',
+        'RATE_LIMITED',
+        'ERR',
+        'NOT_FOUND',
+      ].includes(normalized)
+    ) {
       return 'ERROR';
+    }
+    if (
+      ['START', 'STOP', 'DELETED', 'CLEARED', 'RESET', 'REPAIRED', 'WATCHING', 'CANCELED'].includes(
+        normalized,
+      )
+    ) {
+      return 'OK';
     }
     return current === 'PENDING' ? 'SENT' : current;
   }

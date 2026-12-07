@@ -198,7 +198,7 @@ const NUMERIC_VALUE_REGEX = /^-?\d+(?:\.\d+)?$/;
 const MESH_GUARD_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*(?<type>MESH_SPOOF_SELF|MESH_FLOOD|MESH_CMD_INJECT):(?<rest>.*)$/i;
 const MESH_COORD_REGEX =
-  /^(?<id>[A-Za-z0-9_.:-]+):\s*(?<type>TOF_PING|TOF_PONG|BLOOM|IDHASH|CHAN_ASSIGN|CSI_PEER):(?<rest>.*)$/i;
+  /^(?<id>[A-Za-z0-9_.:-]+):\s*(?<type>TOF_PING|TOF_PONG|BLOOM|IDHASH|CHAN_ASSIGN|CSI_PEER|FLEET_AP|FLEET_RADIO):(?<rest>.*)$/i;
 const FLEET_CMD_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*FLEET_CMD:(?<tag>(?<origin>[A-Za-z0-9_.]*)-[0-9A-Fa-f]{4}):(?<hops>\d+):@(?<target>[A-Za-z0-9_.-]+)\s+(?<command>\S.*)$/i;
 const FLEET_WHAT_REGEX =
@@ -1553,16 +1553,28 @@ export class MeshtasticRewriteParser implements SerialProtocolParser {
     }
     const erase = ERASE_REGEX.exec(payload);
     if (erase?.groups) {
-      return [
+      const eraseNode = nodeId ?? erase.groups.id;
+      const eraseResults: SerialParseResult[] = [
         {
           kind: 'alert',
           level: 'ALERT',
           category: 'erase',
-          nodeId: nodeId ?? erase.groups.id,
+          nodeId: eraseNode,
           message: payload,
           raw,
         },
       ];
+      if (erase.groups.kind.toUpperCase() === 'ACK' && erase.groups.msg) {
+        const status = erase.groups.msg.trim().split(/\s+/)[0].toUpperCase();
+        eraseResults.push({
+          kind: 'command-ack',
+          nodeId: eraseNode,
+          ackType: status === 'CANCELED' ? 'ERASE_CANCEL_ACK' : 'ERASE_ACK',
+          status,
+          raw,
+        });
+      }
+      return eraseResults;
     }
     const baseline = BASELINE_STATUS_REGEX.exec(payload);
     if (baseline?.groups) {
@@ -1871,18 +1883,30 @@ export class MeshtasticRewriteParser implements SerialProtocolParser {
     }
     const eraseToken = ERASE_TOKEN_REGEX.exec(payload);
     if (eraseToken?.groups) {
+      const eraseNode = nodeId ?? eraseToken.groups.id;
+      const rateLimited = eraseToken.groups.token.toUpperCase() === 'RATE_LIMITED';
       return [
         {
           kind: 'alert',
           level: 'NOTICE',
           category: 'erase',
-          nodeId: nodeId ?? eraseToken.groups.id,
+          nodeId: eraseNode,
           message: payload,
           raw,
-          data: {
-            token: eraseToken.groups.token,
-            time: eraseToken.groups.time ? Number(eraseToken.groups.time) : undefined,
-          },
+          data: rateLimited
+            ? { rateLimited: true }
+            : {
+                token: eraseToken.groups.token,
+                time: eraseToken.groups.time ? Number(eraseToken.groups.time) : undefined,
+                expiresSeconds: eraseToken.groups.time ? Number(eraseToken.groups.time) : undefined,
+              },
+        },
+        {
+          kind: 'command-ack',
+          nodeId: eraseNode,
+          ackType: 'ERASE_TOKEN',
+          status: rateLimited ? 'RATE_LIMITED' : 'OK',
+          raw,
         },
       ];
     }
