@@ -11,6 +11,13 @@ import { SerialCommandAck, SerialCommandResult } from '../serial/serial.types';
 import { TriangulationSessionService } from '../triangulation/triangulation-session.service';
 import { SendCommandDto } from './dto/send-command.dto';
 
+const SENTINEL_ACK_TYPES = new Set([
+  'SENTINEL_ON_ACK',
+  'SENTINEL_OFF_ACK',
+  'SENTINEL_MODE_ACK',
+  'SENTINEL_BOOT_ACK',
+]);
+
 const ACK_TO_COMMAND: Record<string, string | string[]> = {
   SCAN_ACK: 'SCAN_START',
   DEVICE_SCAN_ACK: 'DEVICE_SCAN_START',
@@ -258,7 +265,11 @@ export class CommandsService {
       return;
     }
 
-    const status = this.deriveStatusFromAck(ack.status, command.status);
+    const status = SENTINEL_ACK_TYPES.has(ack.ackType)
+      ? /^FAIL/i.test(ack.status)
+        ? 'ERROR'
+        : 'OK'
+      : this.deriveStatusFromAck(ack.status, command.status);
     const finishedAt =
       status === 'OK' || status === 'ERROR' ? new Date() : (command.finishedAt ?? undefined);
 
