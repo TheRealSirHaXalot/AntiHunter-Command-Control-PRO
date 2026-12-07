@@ -38,6 +38,7 @@ import {
   isNodeMeshLine,
   MESH_MESSAGE_BYTES,
   NodeRoster,
+  NodeSendPlan,
   parseFleetSendReply,
   parseNodeRoster,
   planNodeSend,
@@ -1360,7 +1361,12 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async sendViaNode(attached: string, line: string): Promise<void> {
-    const plan = planNodeSend(attached, line);
+    let plan: NodeSendPlan;
+    try {
+      plan = planNodeSend(attached, line);
+    } catch (err) {
+      throw new BadRequestException(err instanceof Error ? err.message : String(err));
+    }
     for (const local of plan.lines) {
       await this.writeBuffer(Buffer.from(`\n${local}\n`, 'utf8'));
     }
