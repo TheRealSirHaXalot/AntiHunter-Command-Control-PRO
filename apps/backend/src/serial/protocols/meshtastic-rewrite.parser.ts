@@ -1,3 +1,4 @@
+import { stripRelayPrefix } from '../relay-prefix';
 import { SerialParseResult, SerialProtocolParser, SerialProbeHit } from '../serial.types';
 
 // Parser rewritten from catalog in meshmessages.xlsx/README.
@@ -10,7 +11,7 @@ const STATUS_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]*[A-Za-z0-9_.-])?:?\s*STATUS:\s*Mode:(?<mode>\S+)\s+Scan:(?<scan>\S+)\s+Hits:(?<hits>\d+)\s+(?:Targets:(?<targets>\d+)\s+)?Temp:(?:(?<tempC>-?\d+(?:\.\d+)?)|\?)[cC](?:\/(?<tempF>-?\d+(?:\.\d+)?)[Ff])?\s+Up:(?<up>[0-9:]+)(?:\s+Rst:(?<rst>\S+))?(?:\s+Camp:(?<camp>\S+))?(?:\s+GPS[:=](?<lat>-?\d+(?:\.\d+)?),(?<lon>-?\d+(?:\.\d+)?))?(?:\s+HDOP[:=](?<hdop>-?\d+(?:\.\d+)?))?/i;
 const STATUS_BOOT_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*STATUS_BOOT:\s*(?<body>.+)$/i;
 const SUMMARY_REGEX =
-  /^(?<id>[A-Za-z0-9_.:-]*[A-Za-z0-9_.-])?:?\s*SUMMARY:\s*Mode:(?<mode>\S+)\s+Scan:(?<scan>\S+)(?:\s+Dev:(?<dev>\d+))?\s+Tgt:(?<tgt>\d+)\s+Hits:(?<hits>-?\d+)(?:\s+Inc:(?<inc>\d+))?(?:\s+Camp:(?<camp>\S+))?\s+Up:(?<up>[0-9:]+)/i;
+  /^(?<id>[A-Za-z0-9_.:-]*[A-Za-z0-9_.-])?:?\s*SUMMARY:\s*Mode:(?<mode>\S+)\s+Scan:(?<scan>\S+)(?:\s+Dev:(?<dev>\d+))?\s+Tgt:(?<tgt>\d+)\s+Hits:(?<hits>-?\d+)(?:\s+Inc:(?<inc>\d+))?(?:\s+Camp:(?<camp>\S+))?(?:\s+NotSaved:(?<notSaved>\d+))?\s+Up:(?<up>[0-9:]+)/i;
 const STARTUP_REGEX = /^(?<id>[A-Za-z0-9_.:-]*[A-Za-z0-9_.-])?:?\s*STARTUP:\s*(?<msg>.+)$/i;
 const GPS_LOCK_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]*[A-Za-z0-9_.-])?:?\s*GPS:\s*LOCKED(?:\s+Location[=:](?<lat>-?\d+(?:\.\d+)?),(?<lon>-?\d+(?:\.\d+)?))?(?:\s+Satellites[=:](?<sats>\d+))?(?:\s+HDOP[=:](?<hdop>-?\d+(?:\.\d+)?))?/i;
@@ -37,6 +38,7 @@ const DRONE_LOST_REGEX =
 const DEVICE_ROW_REGEX =
   /^(?:DEVICE:)?(?<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}|[0-9A-Fa-f]{12})\s+(?<band>[A-Za-z])\s+(?<rssi>-?\d+)(?:\s+C(?<channel>\d+))?(?:\s+N:(?<name>.+))?/i;
 const DEVICE_ROW_NODE_TTL_MS = 5000;
+const DEVICE_FRAME_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*DV(?<seq>\d+)\|(?<rows>.+)$/;
 
 const ANOMALY_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*ANOMALY-(?<kind>NEW|RETURN|RSSI):\s*(?<type>\w+)\s+(?<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})(?:\s+RSSI:(?<rssi>-?\d+)(?:dBm)?)?(?:\s+Old:(?<old>-?\d+)(?:dBm)?\s+New:(?<new>-?\d+)(?:dBm)?\s+Delta:(?<delta>-?\d+)(?:dBm)?)?(?:\s+Name:(?<name>.+))?/i;
@@ -88,7 +90,7 @@ const TRI_RESULTS_START_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*TRIANGULATE_RESULTS
 const TRI_RESULTS_END_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*TRIANGULATE_RESULTS_END/i;
 const TRI_RESULTS_NO_DATA_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*TRIANGULATE_RESULTS:NO_DATA/i;
 // Matches echoed @ALL TRIANGULATE_START commands to ignore them
-const TRI_START_ECHO_REGEX = /^@ALL\s+TRIANGULATE_START:/i;
+const TRI_START_ECHO_REGEX = /^(?:[A-Za-z0-9_.-]+:\s*)?@ALL\s+TRIANGULATE_START:/i;
 // Matches broadcast TRIANGULATE_START messages (without @ prefix): ALL TRIANGULATE_START:MAC:duration:nodeId:rfEnv
 const TRI_START_BROADCAST_REGEX =
   /^ALL\s+TRIANGULATE_START:(?<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}):(?<duration>\d+):(?<originNode>[A-Za-z0-9_-]+):(?<rfEnv>[0-4])$/i;
@@ -124,6 +126,7 @@ const BATTERY_SAVER_EVENT_REGEX =
 const VIBSCAN_ACK_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*VIBSCAN_ACK:(?<status>[A-Z_]+)(?<rest>.*)$/i;
 const RESULT_REPLY_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*(?<kind>VIBSCAN_STATUS|ATTACKER_TRILAT_STATUS|DETECT_COUNTS|DETECT_JSON_LEN|SCHED_LIST):\s*(?<body>.*)$/i;
+const SELF_RADIO_ACK_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*SELF_RADIO_ACK:(?<value>\S+)\s*$/i;
 const GENERIC_ACK_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*(?<kind>[A-Z][A-Z0-9_]*_ACK):(?<status>[^\s:]*)(?<rest>.*)$/i;
 const ACK_FAILURE_REGEX = /^(INVALID|DENIED|FAIL|FAILED|ERR|ERROR|NOT_FOUND|NOT_RUNNING|BUSY)/i;
@@ -195,7 +198,13 @@ const NUMERIC_VALUE_REGEX = /^-?\d+(?:\.\d+)?$/;
 const MESH_GUARD_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*(?<type>MESH_SPOOF_SELF|MESH_FLOOD|MESH_CMD_INJECT):(?<rest>.*)$/i;
 const MESH_COORD_REGEX =
-  /^(?<id>[A-Za-z0-9_.:-]+):\s*(?<type>TOF_PING|TOF_PONG|BLOOM|IDHASH|CHAN_ASSIGN):(?<rest>.*)$/i;
+  /^(?<id>[A-Za-z0-9_.:-]+):\s*(?<type>TOF_PING|TOF_PONG|BLOOM|IDHASH|CHAN_ASSIGN|CSI_PEER|FLEET_AP|FLEET_RADIO):(?<rest>.*)$/i;
+const FLEET_CMD_REGEX =
+  /^(?<id>[A-Za-z0-9_.:-]+):\s*FLEET_CMD:(?<tag>(?<origin>[A-Za-z0-9_.]*)-[0-9A-Fa-f]{4}):(?<hops>\d+):@(?<target>[A-Za-z0-9_.-]+)\s+(?<command>\S.*)$/i;
+const FLEET_WHAT_REGEX =
+  /^(?:(?<sender>[A-Za-z0-9_.-]+):\s*)?@(?<target>[A-Za-z0-9_.-]+)\s+FLEET_WHAT:(?<prefix>.*)$/i;
+const SCHED_ITEM_REGEX =
+  /^(?<id>[A-Za-z0-9_.:-]+):\s*SCHED_ITEM:(?<index>\d+):(?<next>\d{4}-\d{2}-\d{2}T\d{2}:\d{2})\|(?<period>\d+)\|(?<path>[^|]*)\|(?<body>.*)$/i;
 const DEVICE_DISAPPEARED_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*DEVICE_DISAPPEARED:\s*(?<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})\s+absent:(?<absent>\d+)s/i;
 const RID_RX_REGEX =
@@ -263,8 +272,9 @@ export class MeshtasticRewriteParser implements SerialProtocolParser {
       .replace(/\r?\n\s*Type:/g, ' Type:')
       .replace(/\r?\n\s*RSSI:/g, ' RSSI:')
       .replace(/\r?\n\s*GPS=/g, ' GPS=');
-    const payload = this.stripTrailingHash(normalizedPayloadRaw.replace(/^0m\s*/i, ''));
-    const sourceId = this.extractSourceId(sanitized);
+    const relayedPayload = this.stripTrailingHash(normalizedPayloadRaw.replace(/^0m\s*/i, ''));
+    const payload = stripRelayPrefix(relayedPayload);
+    const sourceId = this.extractSourceId(payload === relayedPayload ? sanitized : payload);
 
     // Ignore echoed TRIANGULATE_START commands (sent by app, echoed back by mesh)
     if (TRI_START_ECHO_REGEX.test(payload) || TRI_START_ECHO_REGEX.test(sanitized)) {
@@ -357,11 +367,41 @@ export class MeshtasticRewriteParser implements SerialProtocolParser {
     return [detected, alert];
   }
 
+  private parseDeviceFrame(
+    payload: string,
+    nodeId: string | undefined,
+    raw: string,
+  ): SerialParseResult[] | null {
+    const m = DEVICE_FRAME_REGEX.exec(payload);
+    if (!m?.groups) return null;
+    const id = nodeId ?? m.groups.id;
+    const out: SerialParseResult[] = [];
+    for (const token of m.groups.rows.split('|')) {
+      const tilde = token.indexOf('~');
+      const b64 = tilde >= 0 ? token.slice(0, tilde) : token;
+      if (!/^[A-Za-z0-9+/]{11}$/.test(b64)) continue;
+      const bytes = Buffer.from(`${b64}=`, 'base64');
+      if (bytes.length < 8) continue;
+      const mac = Array.from(bytes.subarray(0, 6), (b) => b.toString(16).padStart(2, '0'))
+        .join(':')
+        .toUpperCase();
+      const band = bytes[6] & 0x80 ? 'B' : 'W';
+      const rssi = String(-(bytes[6] & 0x7f));
+      const channel = bytes[7] ? String(bytes[7]) : '';
+      const name = tilde >= 0 ? token.slice(tilde + 1) : '';
+      const message = `${id}: DEVICE:${mac} ${band} ${rssi}${channel ? ` C${channel}` : ''}${name ? ` N:${name}` : ''}`;
+      out.push(...this.deviceSeen(id, { mac, band, rssi, channel, name }, message, raw));
+    }
+    return out.length ? out : null;
+  }
+
   private parseDevice(
     payload: string,
     nodeId: string | undefined,
     raw: string,
   ): SerialParseResult[] | null {
+    const frame = this.parseDeviceFrame(payload, nodeId, raw);
+    if (frame) return frame;
     const m = DEVICE_REGEX.exec(payload);
     if (!m?.groups) return this.parseDeviceRow(payload, raw);
     const resolvedNodeId = nodeId ?? m.groups.id;
@@ -752,6 +792,47 @@ export class MeshtasticRewriteParser implements SerialProtocolParser {
     nodeId: string | undefined,
     raw: string,
   ): SerialParseResult[] | null {
+    const fleetCmd = FLEET_CMD_REGEX.exec(payload);
+    if (fleetCmd?.groups) {
+      return [
+        {
+          kind: 'alert',
+          level: 'INFO',
+          category: 'mesh-coordination',
+          nodeId: nodeId ?? fleetCmd.groups.id,
+          message: payload,
+          data: {
+            coordinationType: 'FLEET_CMD',
+            relayer: fleetCmd.groups.id,
+            tag: fleetCmd.groups.tag,
+            origin: fleetCmd.groups.origin || undefined,
+            hops: Number(fleetCmd.groups.hops),
+            target: fleetCmd.groups.target,
+            command: fleetCmd.groups.command.trim(),
+          },
+          raw,
+        },
+      ];
+    }
+    const fleetWhat = FLEET_WHAT_REGEX.exec(payload);
+    if (fleetWhat?.groups) {
+      return [
+        {
+          kind: 'alert',
+          level: 'INFO',
+          category: 'mesh-coordination',
+          nodeId: nodeId ?? fleetWhat.groups.sender,
+          message: payload,
+          data: {
+            coordinationType: 'FLEET_WHAT',
+            sender: fleetWhat.groups.sender,
+            target: fleetWhat.groups.target,
+            replyPrefix: fleetWhat.groups.prefix.trim(),
+          },
+          raw,
+        },
+      ];
+    }
     const m = MESH_COORD_REGEX.exec(payload);
     if (!m?.groups) return null;
     return [
@@ -1311,6 +1392,26 @@ export class MeshtasticRewriteParser implements SerialProtocolParser {
         },
       ];
     }
+    const schedItem = SCHED_ITEM_REGEX.exec(payload);
+    if (schedItem?.groups) {
+      return [
+        {
+          kind: 'alert',
+          level: 'INFO',
+          category: 'schedule',
+          nodeId: nodeId ?? schedItem.groups.id,
+          message: payload,
+          raw,
+          data: {
+            index: Number(schedItem.groups.index),
+            nextStart: schedItem.groups.next,
+            periodSeconds: Number(schedItem.groups.period),
+            path: schedItem.groups.path,
+            body: schedItem.groups.body.trim(),
+          },
+        },
+      ];
+    }
     const reply = RESULT_REPLY_REGEX.exec(payload);
     if (reply?.groups) {
       const kind = reply.groups.kind.toUpperCase();
@@ -1452,16 +1553,28 @@ export class MeshtasticRewriteParser implements SerialProtocolParser {
     }
     const erase = ERASE_REGEX.exec(payload);
     if (erase?.groups) {
-      return [
+      const eraseNode = nodeId ?? erase.groups.id;
+      const eraseResults: SerialParseResult[] = [
         {
           kind: 'alert',
           level: 'ALERT',
           category: 'erase',
-          nodeId: nodeId ?? erase.groups.id,
+          nodeId: eraseNode,
           message: payload,
           raw,
         },
       ];
+      if (erase.groups.kind.toUpperCase() === 'ACK' && erase.groups.msg) {
+        const status = erase.groups.msg.trim().split(/\s+/)[0].toUpperCase();
+        eraseResults.push({
+          kind: 'command-ack',
+          nodeId: eraseNode,
+          ackType: status === 'CANCELED' ? 'ERASE_CANCEL_ACK' : 'ERASE_ACK',
+          status,
+          raw,
+        });
+      }
+      return eraseResults;
     }
     const baseline = BASELINE_STATUS_REGEX.exec(payload);
     if (baseline?.groups) {
@@ -1605,30 +1718,32 @@ export class MeshtasticRewriteParser implements SerialProtocolParser {
       ];
     }
     if (gpsLock?.groups) {
-      const results: SerialParseResult[] = [
-        {
+      const hasFix = gpsLock.groups.lat !== undefined;
+      const results: SerialParseResult[] = [];
+      if (hasFix) {
+        results.push({
           kind: 'node-telemetry',
           nodeId: nodeId ?? gpsLock.groups.id,
           lat: Number(gpsLock.groups.lat),
           lon: Number(gpsLock.groups.lon),
           raw,
           lastMessage: payload,
+        });
+      }
+      results.push({
+        kind: 'alert',
+        level: 'NOTICE',
+        category: 'gps',
+        nodeId: nodeId ?? gpsLock.groups.id,
+        message: payload,
+        raw,
+        data: {
+          lat: hasFix ? Number(gpsLock.groups.lat) : undefined,
+          lon: hasFix ? Number(gpsLock.groups.lon) : undefined,
+          hdop: gpsLock.groups.hdop ? Number(gpsLock.groups.hdop) : undefined,
+          sats: gpsLock.groups.sats ? Number(gpsLock.groups.sats) : undefined,
         },
-        {
-          kind: 'alert',
-          level: 'NOTICE',
-          category: 'gps',
-          nodeId: nodeId ?? gpsLock.groups.id,
-          message: payload,
-          raw,
-          data: {
-            lat: Number(gpsLock.groups.lat),
-            lon: Number(gpsLock.groups.lon),
-            hdop: gpsLock.groups.hdop ? Number(gpsLock.groups.hdop) : undefined,
-            sats: gpsLock.groups.sats ? Number(gpsLock.groups.sats) : undefined,
-          },
-        },
-      ];
+      });
       return results;
     }
     if (GPS_LOST_REGEX.test(payload)) {
@@ -1768,18 +1883,30 @@ export class MeshtasticRewriteParser implements SerialProtocolParser {
     }
     const eraseToken = ERASE_TOKEN_REGEX.exec(payload);
     if (eraseToken?.groups) {
+      const eraseNode = nodeId ?? eraseToken.groups.id;
+      const rateLimited = eraseToken.groups.token.toUpperCase() === 'RATE_LIMITED';
       return [
         {
           kind: 'alert',
           level: 'NOTICE',
           category: 'erase',
-          nodeId: nodeId ?? eraseToken.groups.id,
+          nodeId: eraseNode,
           message: payload,
           raw,
-          data: {
-            token: eraseToken.groups.token,
-            time: eraseToken.groups.time ? Number(eraseToken.groups.time) : undefined,
-          },
+          data: rateLimited
+            ? { rateLimited: true }
+            : {
+                token: eraseToken.groups.token,
+                time: eraseToken.groups.time ? Number(eraseToken.groups.time) : undefined,
+                expiresSeconds: eraseToken.groups.time ? Number(eraseToken.groups.time) : undefined,
+              },
+        },
+        {
+          kind: 'command-ack',
+          nodeId: eraseNode,
+          ackType: 'ERASE_TOKEN',
+          status: rateLimited ? 'RATE_LIMITED' : 'OK',
+          raw,
         },
       ];
     }
@@ -1918,6 +2045,29 @@ export class MeshtasticRewriteParser implements SerialProtocolParser {
         return [{ kind: 'command-result', nodeId: id, command: 'CALIBRATE', payload, raw }];
       }
       return [{ kind: 'command-ack', nodeId: id, ackType: 'CALIBRATE_ACK', status: 'ERROR', raw }];
+    }
+    const selfRadio = SELF_RADIO_ACK_REGEX.exec(payload);
+    if (selfRadio?.groups) {
+      const id = nodeId ?? selfRadio.groups.id;
+      const value = selfRadio.groups.value.trim();
+      const upper = value.toUpperCase();
+      if (upper === 'OK' || upper === 'INVALID') {
+        return [
+          {
+            kind: 'command-ack',
+            nodeId: id,
+            ackType: 'SELF_RADIO_SET_ACK',
+            status: upper === 'OK' ? 'OK' : 'ERROR',
+            raw,
+          },
+        ];
+      }
+      if (upper === 'CLEARED') {
+        return [
+          { kind: 'command-ack', nodeId: id, ackType: 'SELF_RADIO_CLEAR_ACK', status: 'OK', raw },
+        ];
+      }
+      return [{ kind: 'command-result', nodeId: id, command: 'SELF_RADIO_GET', payload, raw }];
     }
     const generic = GENERIC_ACK_REGEX.exec(payload);
     if (generic?.groups) {

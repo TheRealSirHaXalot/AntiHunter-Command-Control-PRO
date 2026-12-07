@@ -1,5 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 
 import { apiClient } from '../api/client';
 import { CommandRequest, CommandResponse, SiteSummary } from '../api/types';
@@ -122,7 +123,16 @@ function createFormState(
 
 function buildCommandParams(command: CommandDefinition, form: CommandFormState): string[] {
   const parts = command.parameters
-    .map((param) => (form.paramValues[param.key] ?? '').trim())
+    .map((param) => {
+      const value = (form.paramValues[param.key] ?? '').trim();
+      if (param.type === 'channels') return value.replace(/-/g, '..');
+      if (param.type === 'pipeList')
+        return value
+          .split(/[\s,|]+/)
+          .filter(Boolean)
+          .join('|');
+      return value;
+    })
     .filter((value) => value.length > 0);
 
   if (command.allowForever && form.includeForever) {
@@ -172,7 +182,7 @@ function normalizeParamValue(param: CommandParameter, raw: string): string {
     case 'channels':
       return raw.replace(/\s+/g, '');
     case 'pipeList':
-      return raw.replace(/\s+/g, '').toUpperCase();
+      return raw.toUpperCase();
     case 'text':
     default:
       return raw.trim();
@@ -219,6 +229,23 @@ export function CommandConsolePage() {
   const availableNodes = useNodeStore((state) =>
     state.order.map((id) => state.nodes[id]).filter((node): node is NodeSummary => Boolean(node)),
   );
+  const [searchParams] = useSearchParams();
+  const [linkedTarget] = useState<{ target: string; siteId?: string } | null>(() => {
+    const nodeParam = searchParams.get('node');
+    const siteParam = searchParams.get('site') ?? undefined;
+    if (nodeParam) {
+      const match =
+        availableNodes.find(
+          (node) => node.id === nodeParam && (node.siteId ?? undefined) === siteParam,
+        ) ?? availableNodes.find((node) => node.id === nodeParam);
+      return {
+        target: match ? deriveNodeTarget(match).value : normalizeTarget(nodeParam),
+        siteId: siteParam ?? match?.siteId ?? undefined,
+      };
+    }
+    const targetParam = searchParams.get('target');
+    return targetParam ? { target: normalizeTarget(targetParam), siteId: siteParam } : null;
+  });
   const templates = useTemplateStore((state) => state.templates);
   const addTemplateToStore = useTemplateStore((state) => state.addTemplate);
   const updateTemplateInStore = useTemplateStore((state) => state.updateTemplate);
@@ -243,10 +270,15 @@ export function CommandConsolePage() {
 
   const [selectedCommandName, setSelectedCommandName] = useState(defaultCommand.name);
   const selectedCommand = commandMap.get(selectedCommandName) ?? defaultCommand;
-  const [form, setForm] = useState<CommandFormState>(() => createFormState(defaultCommand));
+  const [form, setForm] = useState<CommandFormState>(() => ({
+    ...createFormState(defaultCommand, linkedTarget ? { target: linkedTarget.target } : undefined),
+    siteId: linkedTarget?.siteId,
+  }));
   const [paramErrors, setParamErrors] = useState<Record<string, string>>({});
   const [targetError, setTargetError] = useState<string | null>(null);
-  const [customCommand, setCustomCommand] = useState('@ALL STATUS');
+  const [customCommand, setCustomCommand] = useState(
+    () => `${linkedTarget?.target ?? '@ALL'} STATUS`,
+  );
   const [customError, setCustomError] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
@@ -435,11 +467,13 @@ export function CommandConsolePage() {
       new Set([
         'CONFIG_NODEID',
         'TRIANGULATE_START',
-        'FACTORY_RESET',
+        'ERASE_REQUEST',
         'ERASE_FORCE',
         'ERASE_CANCEL',
         'AUTOERASE_ENABLE',
         'AUTOERASE_DISABLE',
+        'FACTORY_RESET',
+        'CONFIG_ERASE_PSK',
       ]),
     [],
   );
@@ -524,8 +558,10 @@ export function CommandConsolePage() {
     preset?: { target?: string; params?: string[] },
   ) => {
     setSelectedCommandName(command.name);
+    const effectivePreset =
+      preset?.target || !linkedTarget ? preset : { ...preset, target: linkedTarget.target };
     setForm((prev) => ({
-      ...createFormState(command, preset),
+      ...createFormState(command, effectivePreset),
       siteId: prev.siteId,
     }));
     setParamErrors({});
@@ -895,10 +931,13 @@ export function CommandConsolePage() {
                             onChange={(event) => handleParamInputChange(param, event.target.value)}
                             placeholder={param.placeholder}
                             type={
-                              param.type === 'duration' || param.type === 'number'
-                                ? 'number'
-                                : 'text'
+                              param.secret
+                                ? 'password'
+                                : param.type === 'duration' || param.type === 'number'
+                                  ? 'number'
+                                  : 'text'
                             }
+                            autoComplete={param.secret ? 'off' : undefined}
                             inputMode={
                               param.type === 'duration' || param.type === 'number'
                                 ? 'numeric'

@@ -7,6 +7,7 @@
  */
 
 import { MeshtasticRewriteParser } from './protocols/meshtastic-rewrite.parser';
+import { stripRelayPrefix } from './relay-prefix';
 import type { SerialAlertEvent, SerialParseResult } from './serial.types';
 
 // ── sanitizeLine (exact copy from serial.service.ts) ──
@@ -56,18 +57,7 @@ function sanitizeLine(value: string): string {
     cleaned = chanMatch[2].trim();
   }
 
-  const HOP_KEYWORD_RE =
-    /^(?:STATUS|SUMMARY|Target|DEVICE|DRONE|PROBE_HIT|PROBE_ACK|ATTACK|ANOMALY|VIBRATION|VIBRATION_STATUS|VIBRATION_ON_ACK|VIBRATION_OFF_ACK|SETUP_MODE|SETUP_COMPLETE|TAMPER_DETECTED|TAMPER_CANCELLED|ERASE_|AUTOERASE_|BASELINE_STATUS|BASELINE_ACK|BATTERY_SAVER_STATUS|BATTERY_SAVER_START_ACK|BATTERY_SAVER_STOP_ACK|HEARTBEAT|STARTUP|GPS|TRIANGULATE|TARGET_DATA|T_D:|T_C:|T_F:|IDENTITY|RANDOMIZATION|RANDOMIZATION_DONE|SCAN_DONE|DEAUTH_DONE|DRONE_DONE|BASELINE_DONE|LIST_SCAN_DONE|PROBE_DONE|PCAP_|SCAN_ACK|DEVICE_SCAN_ACK|DRONE_ACK|DEAUTH_ACK|CONFIG_ACK|STOP_ACK|REBOOT_ACK|HB_ACK|TRI_START|WIPE_TOKEN|ERASE_TOKEN|RTC_SYNC|TIME_SYNC|CODES:|EVILTWIN|OWE_ABUSE|PMKID_|EAPOL_BAIT|HSHK|KARMA_|PWNAGOTCHI|PROBE_FLOOD|SAE_DOS|DEAUTH_FLOOD|DEAUTH_FORGE|DEAUTH_AP_TARGETED|BEACON_|ASSOC_SLEEP|AUTH_FLOOD|SSID_CONFUSION|FRAG|ATTACKER_HUNT|RECON|JAMMING|SENTINEL|GROUP_ACK|DETECT_CFG|INCIDENTS|DEDUP_CLEAR_ACK|FACTORY_RESET|MESH_SPOOF_SELF|MESH_FLOOD|MESH_CMD_INJECT|DEVICE_DISAPPEARED|RID_|TOF_|BLOOM|IDHASH|CHAN_ASSIGN|CSI_|CAMPAIGN_|SCHED_|BASELINE_WATCH|BASELINE_RESET|PROBE_DB_CLEAR|CALIBRATE_|BATTERY_SAVER|RADIO_DETECTED|RADIO_KNOWN_|CSA_SPOOF|QUIET_ABUSE|VIBSCAN_|ATTACKER_TRILAT|DETECT_|QUORUM_|HUNT_COOLDOWN|MESH_TX_CANCEL|SD_REPAIR|TRI_ACK|Time:)/i;
-  const hopMatch = /^([A-Za-z0-9_-]{1,6}):\s+([A-Za-z0-9_.:-]+:\s+)(.+)$/i.exec(cleaned);
-  if (hopMatch) {
-    const secondToken = hopMatch[2].replace(/[:\s]+$/, '');
-    const thirdPart = hopMatch[3].trim();
-    const secondIsKeyword = HOP_KEYWORD_RE.test(secondToken);
-    const thirdIsKeyword = HOP_KEYWORD_RE.test(thirdPart);
-    if (!secondIsKeyword && thirdIsKeyword) {
-      cleaned = (hopMatch[2] + hopMatch[3]).trim();
-    }
-  }
+  cleaned = stripRelayPrefix(cleaned);
 
   cleaned = cleaned.replace(/^0m\s*/i, '');
 
@@ -85,6 +75,7 @@ interface TestCase {
   expectData?: Record<string, string | number>;
   expectFields?: { kind: SerialParseResult['kind']; fields: Record<string, unknown> };
   skipHop?: boolean;
+  exact?: boolean;
 }
 
 const FIRMWARE_MESSAGES: TestCase[] = [
@@ -134,6 +125,31 @@ const FIRMWARE_MESSAGES: TestCase[] = [
     name: 'DEVICE BLE',
     input: 'AH5: DEVICE:11:22:33:44:55:66 B -85',
     expectKinds: ['device-seen'],
+  },
+  {
+    name: 'DEVICE compact frame, Wi-Fi with channel and name',
+    input: 'AH5: DV3|qrvM3e7/SAY~HomeRouter',
+    expectKinds: ['device-seen'],
+    expectFields: {
+      kind: 'device-seen',
+      fields: {
+        nodeId: 'AH5',
+        mac: 'AA:BB:CC:DD:EE:FF',
+        rssi: -72,
+        type: 'WiFi',
+        channel: 6,
+        name: 'HomeRouter',
+      },
+    },
+  },
+  {
+    name: 'DEVICE compact frame, BLE row',
+    input: 'AH5: DV4|ESIzRFVm1QA',
+    expectKinds: ['device-seen'],
+    expectFields: {
+      kind: 'device-seen',
+      fields: { nodeId: 'AH5', mac: '11:22:33:44:55:66', rssi: -85, type: 'BLE' },
+    },
   },
   {
     name: 'DEVICE batch continuation row inherits batch node',
@@ -305,6 +321,13 @@ const FIRMWARE_MESSAGES: TestCase[] = [
     expectFields: { kind: 'command-result', fields: { command: 'SUMMARY' } },
   },
   {
+    name: 'SUMMARY with campaign and unsaved SD records',
+    input:
+      'AH5: SUMMARY: Mode:WiFi Scan:IDLE Dev:128 Tgt:2 Hits:37 Inc:0 Camp:Site1 NotSaved:5 Up:00:12:05',
+    expectKinds: ['node-telemetry', 'command-result'],
+    expectFields: { kind: 'node-telemetry', fields: { campaign: 'Site1' } },
+  },
+  {
     name: 'CONFIG_ACK failure',
     input: 'AH5: CONFIG_ACK:RSSI:INVALID_RANGE',
     expectKinds: ['command-ack'],
@@ -400,6 +423,42 @@ const FIRMWARE_MESSAGES: TestCase[] = [
     input: 'AH5: RADIO_KNOWN_ACK:FAILED:FULL',
     expectKinds: ['command-ack'],
     expectFields: { kind: 'command-ack', fields: { ackType: 'RADIO_KNOWN_ACK', status: 'ERROR' } },
+  },
+  {
+    name: 'SELF_RADIO_ACK set ok',
+    input: 'AH5: SELF_RADIO_ACK:OK',
+    expectKinds: ['command-ack'],
+    expectFields: { kind: 'command-ack', fields: { ackType: 'SELF_RADIO_SET_ACK', status: 'OK' } },
+  },
+  {
+    name: 'SELF_RADIO_ACK set invalid',
+    input: 'AH5: SELF_RADIO_ACK:INVALID',
+    expectKinds: ['command-ack'],
+    expectFields: {
+      kind: 'command-ack',
+      fields: { ackType: 'SELF_RADIO_SET_ACK', status: 'ERROR' },
+    },
+  },
+  {
+    name: 'SELF_RADIO_ACK cleared',
+    input: 'AH5: SELF_RADIO_ACK:CLEARED',
+    expectKinds: ['command-ack'],
+    expectFields: {
+      kind: 'command-ack',
+      fields: { ackType: 'SELF_RADIO_CLEAR_ACK', status: 'OK' },
+    },
+  },
+  {
+    name: 'SELF_RADIO_ACK get prefix',
+    input: 'AH5: SELF_RADIO_ACK:Meshtastic',
+    expectKinds: ['command-result'],
+    expectFields: { kind: 'command-result', fields: { command: 'SELF_RADIO_GET' } },
+  },
+  {
+    name: 'SELF_RADIO_ACK get none',
+    input: 'AH5: SELF_RADIO_ACK:NONE',
+    expectKinds: ['command-result'],
+    expectFields: { kind: 'command-result', fields: { command: 'SELF_RADIO_GET' } },
   },
   {
     name: 'JAMMING_BASELINE silence',
@@ -675,6 +734,11 @@ const FIRMWARE_MESSAGES: TestCase[] = [
     name: 'GPS LOCKED',
     input: 'AH5: GPS: LOCKED Location=12.345334,-54.321611 Satellites=12 HDOP=0.8',
     expectKinds: ['node-telemetry', 'alert'],
+  },
+  {
+    name: 'GPS LOCKED as the firmware sends it (no location)',
+    input: 'AH68: GPS: LOCKED Satellites:9 HDOP:1.60',
+    expectKinds: ['alert'],
   },
   {
     name: 'GPS LOST',
@@ -1205,6 +1269,165 @@ const FIRMWARE_MESSAGES: TestCase[] = [
     expectKinds: ['alert'],
     expectCategory: 'drone',
   },
+  {
+    name: 'FLEET_CMD relayed command',
+    input: 'AH3: FLEET_CMD:AH1-1a2b:2:@AH7 STATUS',
+    expectKinds: ['alert'],
+    exact: true,
+    expectCategory: 'mesh-coordination',
+    expectNodeId: 'AH3',
+    expectData: {
+      coordinationType: 'FLEET_CMD',
+      relayer: 'AH3',
+      tag: 'AH1-1a2b',
+      origin: 'AH1',
+      hops: 2,
+      target: 'AH7',
+      command: 'STATUS',
+    },
+  },
+  {
+    name: 'FLEET_CMD empty origin',
+    input: 'AH3: FLEET_CMD:-0f9e:1:@ALL SCAN_START:2:60',
+    expectKinds: ['alert'],
+    exact: true,
+    expectCategory: 'mesh-coordination',
+    expectNodeId: 'AH3',
+    expectData: {
+      coordinationType: 'FLEET_CMD',
+      hops: 1,
+      target: 'ALL',
+      command: 'SCAN_START:2:60',
+    },
+  },
+  {
+    name: 'relayed STATUS',
+    input: 'AH3: AH7: STATUS: Mode:WiFi Scan:IDLE Hits:0 Temp:25.0C Up:00:05:00',
+    expectKinds: ['node-telemetry', 'command-result'],
+    exact: true,
+    expectNodeId: 'AH7',
+    skipHop: true,
+  },
+  {
+    name: 'relayed STOP_ACK',
+    input: 'AH3: AH7: STOP_ACK:OK',
+    expectKinds: ['command-ack'],
+    exact: true,
+    expectNodeId: 'AH7',
+    skipHop: true,
+  },
+  {
+    name: 'relayed DEVICE_SCAN_ACK',
+    input: 'AH3: AH7: DEVICE_SCAN_ACK:OK',
+    expectKinds: ['command-ack'],
+    exact: true,
+    expectNodeId: 'AH7',
+    skipHop: true,
+  },
+  {
+    name: 'relayed SCAN_ACK',
+    input: 'AH3: AH7: SCAN_ACK:STARTED',
+    expectKinds: ['command-ack'],
+    exact: true,
+    expectNodeId: 'AH7',
+    skipHop: true,
+  },
+  {
+    name: 'relayed SCHED_ACK',
+    input: 'AH3: AH7: SCHED_ACK:OK',
+    expectKinds: ['command-ack'],
+    exact: true,
+    expectNodeId: 'AH7',
+    skipHop: true,
+  },
+  {
+    name: 'relayed SCHED_LIST',
+    input: 'AH3: AH7: SCHED_LIST:2',
+    expectKinds: ['command-result'],
+    exact: true,
+    expectNodeId: 'AH7',
+    skipHop: true,
+  },
+  {
+    name: 'relayed CAMPAIGN_ACK',
+    input: 'AH3: AH7: CAMPAIGN_ACK:START:site-a',
+    expectKinds: ['command-ack', 'alert'],
+    exact: true,
+    expectNodeId: 'AH7',
+    skipHop: true,
+  },
+  {
+    name: 'relayed CAMPAIGN_STATUS',
+    input: 'AH3: AH7: CAMPAIGN_STATUS:site-a',
+    expectKinds: ['command-result', 'alert'],
+    exact: true,
+    expectNodeId: 'AH7',
+    skipHop: true,
+  },
+  {
+    name: 'relayed CONFIG_ACK BLE_CLASSIFY',
+    input: 'AH3: AH7: CONFIG_ACK:BLE_CLASSIFY:1',
+    expectKinds: ['command-ack'],
+    exact: true,
+    expectNodeId: 'AH7',
+    skipHop: true,
+  },
+  {
+    name: 'relayed CALIBRATE_ACK',
+    input: 'AH3: AH7: CALIBRATE_ACK:STARTED',
+    expectKinds: ['command-ack'],
+    exact: true,
+    expectNodeId: 'AH7',
+    skipHop: true,
+  },
+  {
+    name: 'FLEET_WHAT query',
+    input: '@AH7 FLEET_WHAT:AH7: STATUS',
+    expectKinds: ['alert'],
+    exact: true,
+    expectCategory: 'mesh-coordination',
+    expectData: { coordinationType: 'FLEET_WHAT', target: 'AH7', replyPrefix: 'AH7: STATUS' },
+    skipHop: true,
+  },
+  {
+    name: 'FLEET_WHAT query with sender',
+    input: 'AH1: @AH7 FLEET_WHAT:AH7: STATUS',
+    expectKinds: ['alert'],
+    exact: true,
+    expectCategory: 'mesh-coordination',
+    expectNodeId: 'AH1',
+    expectData: { coordinationType: 'FLEET_WHAT', sender: 'AH1', target: 'AH7' },
+    skipHop: true,
+  },
+  {
+    name: 'SCHED_ITEM',
+    input: 'AH7: SCHED_ITEM:1:2026-11-20T10:00|3600|/scan|SCAN_START:2:60',
+    expectKinds: ['alert'],
+    exact: true,
+    expectCategory: 'schedule',
+    expectNodeId: 'AH7',
+    expectData: {
+      index: 1,
+      nextStart: '2026-11-20T10:00',
+      periodSeconds: 3600,
+      path: '/scan',
+      body: 'SCAN_START:2:60',
+    },
+  },
+  {
+    name: 'command with sender id',
+    input: 'AH1: @AH7 SCAN_START:2:60',
+    expectKinds: ['raw'],
+    exact: true,
+    skipHop: true,
+  },
+  {
+    name: 'status command with sender id',
+    input: 'AH1: @ALL STATUS',
+    expectKinds: ['raw'],
+    exact: true,
+    skipHop: true,
+  },
 ];
 
 // ── Wrapper formats ──
@@ -1258,6 +1481,25 @@ function runTest(label: string, rawInput: string, tc: TestCase): void {
     failed++;
     failures.push(`FAIL [${label}]: expected [${tc.expectKinds}] got [${resultKinds}]`);
     return;
+  }
+
+  if (tc.exact && resultKinds.join() !== tc.expectKinds.join()) {
+    failed++;
+    failures.push(`FAIL [${label}]: expected exactly [${tc.expectKinds}] got [${resultKinds}]`);
+    return;
+  }
+
+  if (tc.expectNodeId) {
+    const wrongNode = results.find(
+      (r) => 'nodeId' in r && r.nodeId !== undefined && r.nodeId !== tc.expectNodeId,
+    );
+    if (wrongNode) {
+      failed++;
+      failures.push(
+        `FAIL [${label}]: nodeId "${(wrongNode as { nodeId?: string }).nodeId}" != "${tc.expectNodeId}"`,
+      );
+      return;
+    }
   }
 
   if (tc.expectCategory) {
