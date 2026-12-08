@@ -230,6 +230,11 @@ test('coordinator TRI_CYCLE_START broadcast is ignored with or without the sende
   const parser = new MeshtasticRewriteParser();
   assert.deepEqual(parser.parseLine('@ALL TRI_CYCLE_START:123456:AH1,AH2'), []);
   assert.deepEqual(parser.parseLine('AH1: @ALL TRI_CYCLE_START:123456:AH1,AH2'), []);
+  assert.deepEqual(parser.parseLine('ah03: AH1: @ALL TRI_CYCLE_START:123456:AH1,AH2,'), []);
+  assert.deepEqual(
+    parser.parseLine('ah03: AH1: @ALL TRIANGULATE_START:AA:BB:CC:DD:EE:FF:300:AH1:2'),
+    [],
+  );
 });
 
 test('CHAN_ASSIGN from old nodes still parses', () => {
