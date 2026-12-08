@@ -89,8 +89,9 @@ const BASELINE_ACK_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*BASELINE_ACK:(?<status>[
 const TRI_RESULTS_START_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*TRIANGULATE_RESULTS_START/i;
 const TRI_RESULTS_END_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*TRIANGULATE_RESULTS_END/i;
 const TRI_RESULTS_NO_DATA_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*TRIANGULATE_RESULTS:NO_DATA/i;
-// Matches echoed @ALL TRIANGULATE_START commands to ignore them
-const TRI_START_ECHO_REGEX = /^(?:[A-Za-z0-9_.-]+:\s*)?@ALL\s+TRIANGULATE_START:/i;
+// Matches echoed @ALL TRIANGULATE_START and TRI_CYCLE_START commands to ignore them
+const TRI_START_ECHO_REGEX =
+  /^(?:[A-Za-z0-9_.-]+:\s*)?@ALL\s+(?:TRIANGULATE_START|TRI_CYCLE_START):/i;
 // Matches broadcast TRIANGULATE_START messages (without @ prefix): ALL TRIANGULATE_START:MAC:duration:nodeId:rfEnv
 const TRI_START_BROADCAST_REGEX =
   /^ALL\s+TRIANGULATE_START:(?<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}):(?<duration>\d+):(?<originNode>[A-Za-z0-9_-]+):(?<rfEnv>[0-4])$/i;
@@ -198,7 +199,7 @@ const NUMERIC_VALUE_REGEX = /^-?\d+(?:\.\d+)?$/;
 const MESH_GUARD_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*(?<type>MESH_SPOOF_SELF|MESH_FLOOD|MESH_CMD_INJECT):(?<rest>.*)$/i;
 const MESH_COORD_REGEX =
-  /^(?<id>[A-Za-z0-9_.:-]+):\s*(?<type>TOF_PING|TOF_PONG|BLOOM|IDHASH|CHAN_ASSIGN|FLEET_AP|FLEET_RADIO):(?<rest>.*)$/i;
+  /^(?<id>[A-Za-z0-9_.:-]+):\s*(?<type>TOF_PING|TOF_PONG|BLOOM|IDHASH|CHAN_ASSIGN|CSI_PEER|FLEET_AP|FLEET_RADIO):(?<rest>.*)$/i;
 const FLEET_CMD_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*FLEET_CMD:(?<tag>(?<origin>[A-Za-z0-9_.]*)-[0-9A-Fa-f]{4}):(?<hops>\d+):@(?<target>[A-Za-z0-9_.-]+)\s+(?<command>\S.*)$/i;
 const FLEET_WHAT_REGEX =
