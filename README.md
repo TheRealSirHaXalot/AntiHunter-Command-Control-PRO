@@ -694,7 +694,7 @@ Optional environment flags:
 | `SITE_ID`                            | Default site for ingest                                                                                                      |
 | `WS_MAX_CLIENTS`                     | Socket.IO connection limit                                                                                                   |
 | `SERIAL_PROTOCOL`                    | Leave at `meshtastic-rewrite`. |
-| `SERIAL_SEND_MODE`                   | `protobuf` (Meshtastic radio on USB) or `plain` (node wired directly). First-start default; set in Config → Serial Connection. |
+| `SERIAL_SEND_MODE`                   | `protobuf` (Meshtastic radio on USB), `plain` (node wired directly) or `meshcore` (MeshCore companion radio on USB). First-start default; set in Config → Serial Connection. |
 | `SERIAL_HOP_LIMIT` / `SERIAL_COMMAND_CHANNEL` | First-start mesh hop limit (0-7) and channel (0-7). |
 | `HTTPS_ENABLED`                      | `true` to serve the backend over HTTPS                                                                                       |
 | `HTTPS_KEY_PATH`                     | PEM private key path when HTTPS is enabled                                                                                   |
@@ -744,7 +744,7 @@ Each Command Center installation owns a single local LoRa gateway, so the serial
 - Subsequent edits through the UI/API write directly to the database and override the env defaults. Environment variables are only used as bootstrap values—they will not overwrite saved settings on restart.
 - Changing the env defaults later? Use the UI/API (or delete the lone `SerialConfig` row) to reapply them. `SITE_ID` still labels events for federation, but it no longer influences serial persistence.
 - The Serial card also shows a **Detected Ports** dropdown (populated from `GET /serial/ports`) and a **Reset to defaults** button (`POST /serial/config/reset`). Use them to quickly switch USB devices or re-seed from the current env without touching the database manually.
-- **Send Mode**: `protobuf` for a Meshtastic radio on USB, `plain` for an AntiHunter node wired directly.
+- **Send Mode**: `protobuf` for a Meshtastic radio on USB, `meshcore` for a MeshCore companion radio on USB, `plain` for an AntiHunter node wired directly.
 - **Node wired directly**: commands for that node go straight to it. Commands for other nodes or `@ALL` go out through the node as `FLEET_SEND`, and only `SCHED_ADD`, `SCHED_LIST`, `SCHED_DEL`, `DEVICE_SCAN_START`, `SCAN_START`, `STOP`, `STATUS`, `CAMPAIGN_START`, `CAMPAIGN_STOP`, `CAMPAIGN_STATUS`, `BLE_CLASSIFY`, `CALIBRATE` and `CALIBRATE_RESET` can go that way. The Command Center refuses any other command for another node and says which commands it can send. To send every command to every node, connect a Meshtastic radio instead.
 
 ### Two-Factor Authentication (optional)
@@ -1143,7 +1143,7 @@ Backs up the database, `git pull --ff-only`, builds, runs the [database update h
 
 3. Start the backend; the serial worker auto-connects and begins ingest.
 
-   **Send Mode** (Config → Serial Connection): `protobuf` for a Meshtastic radio on USB (the radio ignores plain text on USB); `plain` for an AntiHunter node wired directly. `.env` values are first-start defaults; the UI wins after.
+   **Send Mode** (Config → Serial Connection): `protobuf` for a Meshtastic radio on USB (the radio ignores plain text on USB); `meshcore` for a MeshCore companion radio on USB (each command goes out as a channel text message on the command channel, and commands over the radio's text limit are refused); `plain` for an AntiHunter node wired directly. `.env` values are first-start defaults; the UI wins after.
 
 4. Use the built-in tool for raw capture:
 
@@ -1156,6 +1156,15 @@ pnpm tool:sniffer -- --port /dev/ttyUSB0 --baud 921600
 ```
 
 The sniffer is a zero-dependency TypeScript script that mirrors frames to stdout and a log file for parser development.
+
+### Connect a MeshCore radio (Beta and C5 nodes)
+
+1. On each node, type `MESHCORE_ON` on its USB serial port. The node replies `MESHCORE_ACK:ON` and keeps the setting after a reboot. It does not work over the mesh. See [MeshCore radio setup](https://github.com/lukeswitz/AntiHunter/wiki/MeshCore-radio-setup).
+2. Set up a MeshCore companion radio with the same radio settings and the same channel 0 key as the nodes' radios.
+3. Plug it into the host by USB. In **Config → Serial Connection**, pick the port, leave baud at `115200`, set **Send Mode** to `meshcore` and **Command Channel** to `0`. Nodes send and read only channel 0.
+4. The backend log prints `MeshCore radio answered, text limit 150 bytes`. Test with `@ALL STATUS` from the **Console** page.
+
+A node splits a reply longer than the radio's text limit into parts, and ends each part cut mid-line with ` +`. AHCC joins those parts back into one line. A part with no follow-up within 10 seconds is shown on its own.
 
 ## Useful Scripts
 

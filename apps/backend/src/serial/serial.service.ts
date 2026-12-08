@@ -22,6 +22,16 @@ import {
   SecurityConfigView,
   SecurityUpdate,
 } from './fleet-admin.types';
+import {
+  encodeMeshcoreFrame,
+  MC,
+  meshcoreAppStart,
+  meshcoreChannelMessage,
+  meshcoreChannelText,
+  MeshcoreFrameParser,
+  MeshcoreReplyJoiner,
+  meshcoreTextCap,
+} from './meshcore-frame-parser';
 import { MeshtasticFrameEvent, MeshtasticFrameParser } from './meshtastic-frame-parser';
 import {
   FleetSendReply,
@@ -327,6 +337,10 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
   private readonly seenPacketIds = new Map<number, number>();
   private readonly PACKET_ID_TTL_MS = 30000;
   private frameParser?: MeshtasticFrameParser;
+  private meshcoreParser?: MeshcoreFrameParser;
+  private meshcoreCap: number = MC.DEFAULT_TEXT_CAP;
+  private meshcoreReply?: (code: number) => void;
+  private readonly meshcoreJoiner = new MeshcoreReplyJoiner((text) => this.handleMeshText(text));
   private readonly meshNodeNames = new Map<number, string>();
   private localRadio: LocalRadioInfo = {};
   private attachedNode?: NodeRoster;
@@ -1284,7 +1298,9 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
         this.connectionOptions?.hopLimit ?? this.configService.get<number>('serial.hopLimit');
 
       const isMeshtasticRadio = this.localRadio.num !== undefined;
-      if (this.attachedNode && !isMeshtasticRadio) {
+      if (sendMode === 'meshcore') {
+        await this.sendMeshcoreCommand(line);
+      } else if (this.attachedNode && !isMeshtasticRadio) {
         await this.sendViaNode(this.attachedNode.node, line);
       } else if (isMeshtasticRadio && sendMode !== 'plain') {
         await this.sendMeshtasticCommand(line, {
@@ -1451,6 +1467,13 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
       this.frameParser.removeAllListeners();
       this.frameParser = undefined;
     }
+    if (this.meshcoreParser) {
+      this.meshcoreParser.removeAllListeners();
+      this.meshcoreParser = undefined;
+    }
+    this.meshcoreReply?.(-1);
+    this.meshcoreJoiner.flush();
+    this.meshcoreCap = MC.DEFAULT_TEXT_CAP;
     if (this.port) {
       this.port.removeAllListeners();
     }
@@ -1578,6 +1601,99 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
     await this.writeBuffer(buffer);
   }
 
+  private sendChannelIndex(): number {
+    const channelConfig =
+      this.connectionOptions?.sendChannel ??
+      this.configService.get<number>('serial.commandChannel') ??
+      this.configService.get<number>('serial.sendChannel') ??
+      0;
+    return Number.isFinite(channelConfig) ? Number(channelConfig) : 0;
+  }
+
+  private async startMeshcore(): Promise<void> {
+    await this.writeBuffer(encodeMeshcoreFrame(meshcoreAppStart('AHCC')));
+    await this.meshcoreSyncNext();
+    this.logger.log('MeshCore companion handshake sent');
+  }
+
+  private meshcoreSyncNext(): Promise<void> {
+    return this.writeBuffer(encodeMeshcoreFrame(Buffer.from([MC.CMD_SYNC_NEXT])));
+  }
+
+  private handleMeshcoreFrame(frame: Buffer): void {
+    switch (frame[0]) {
+      case MC.RESP_OK:
+      case MC.RESP_ERR: {
+        const reply = this.meshcoreReply;
+        this.meshcoreReply = undefined;
+        reply?.(frame[0]);
+        return;
+      }
+      case MC.RESP_SELF_INFO: {
+        const cap = meshcoreTextCap(frame);
+        if (cap !== undefined) this.meshcoreCap = cap;
+        this.logger.log(`MeshCore radio answered, text limit ${this.meshcoreCap} bytes`);
+        return;
+      }
+      case MC.PUSH_MSG_WAITING:
+      case MC.RESP_CONTACT_MSG:
+      case MC.RESP_CONTACT_MSG_V3:
+      case MC.RESP_CHANNEL_DATA:
+        void this.meshcoreSyncNext().catch((err) =>
+          this.logger.warn(`MeshCore sync: ${err instanceof Error ? err.message : err}`),
+        );
+        return;
+      case MC.RESP_CHANNEL_MSG:
+      case MC.RESP_CHANNEL_MSG_V3: {
+        void this.meshcoreSyncNext().catch((err) =>
+          this.logger.warn(`MeshCore sync: ${err instanceof Error ? err.message : err}`),
+        );
+        const msg = meshcoreChannelMessage(frame);
+        if (msg?.text && msg.channel === this.sendChannelIndex()) {
+          this.meshcoreJoiner.push(msg.text);
+        }
+        return;
+      }
+      default:
+        return;
+    }
+  }
+
+  private async sendMeshcoreCommand(line: string): Promise<void> {
+    this.ensureConnected();
+    const text = Buffer.from(line.trim(), 'utf8');
+    if (!text.length) {
+      return;
+    }
+    if (text.length > this.meshcoreCap) {
+      throw new BadRequestException(
+        `Command is ${text.length} bytes; the MeshCore radio limit is ${this.meshcoreCap}`,
+      );
+    }
+    const reply = new Promise<number>((resolve) => {
+      const timer = setTimeout(() => {
+        this.meshcoreReply = undefined;
+        resolve(-1);
+      }, 2000);
+      this.meshcoreReply = (code) => {
+        clearTimeout(timer);
+        resolve(code);
+      };
+    });
+    const epoch = Math.floor(Date.now() / 1000);
+    await this.writeBuffer(
+      encodeMeshcoreFrame(meshcoreChannelText(this.sendChannelIndex(), epoch, text)),
+    );
+    const code = await reply;
+    if (code !== MC.RESP_OK) {
+      throw new Error(
+        code === MC.RESP_ERR
+          ? 'MeshCore radio rejected the send (queue full or channel not set)'
+          : 'MeshCore radio did not answer the send',
+      );
+    }
+  }
+
   private async sendMeshtasticCommand(
     line: string,
     options?: { wantAck?: boolean; hopLimit?: number },
@@ -1590,12 +1706,7 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
 
     const { Mesh, Portnums } = await loadMeshModule();
 
-    const channelConfig =
-      this.connectionOptions?.sendChannel ??
-      this.configService.get<number>('serial.commandChannel') ??
-      this.configService.get<number>('serial.sendChannel') ??
-      0;
-    const channelIndex = Number.isFinite(channelConfig) ? Number(channelConfig) : 0;
+    const channelIndex = this.sendChannelIndex();
 
     const payload = Buffer.from(trimmed, 'utf8');
     const decoded = create(Mesh.DataSchema, {
@@ -1795,49 +1906,58 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
     this.protocolParser = createParser(options.protocol);
     this.protocolParser.reset();
 
-    // Always frame + handshake so a Meshtastic radio is detected regardless of protocol; text falls through to the protocol parser.
-    this.frameParser = new MeshtasticFrameParser();
-    this.port.pipe(this.frameParser);
+    const sendMode = (
+      options.sendMode ??
+      this.configService.get<string>('serial.sendMode') ??
+      'protobuf'
+    ).toLowerCase();
 
-    this.frameParser.on('data', (event: MeshtasticFrameEvent) => {
-      if (event.type === 'frame') {
-        this.logger.log(`[FRAME] protobuf ${(event.data as Buffer).length}B`);
-        void this.handleMeshtasticFrame(event.data);
-      } else if (event.type === 'text') {
-        if (this.localRadio.num !== undefined) return;
-        const line = (event.data as string).trim();
-        if (!line) return;
-        if (this.handleNodeLine(line)) return;
-        if (this.heldTextLines) {
-          this.heldTextLines.push(line);
-          return;
-        }
-        this.logger.log(`[TEXT] ${line.slice(0, 200)}`);
-        this.processIncomingLine(line, 'serial');
-      }
-    });
-
-    this.frameParser.on('error', (err: Error) => {
-      this.logger.error(`Frame parser error: ${err.message}`, err.stack);
-    });
-
-    const plainMode =
-      (
-        options.sendMode ??
-        this.configService.get<string>('serial.sendMode') ??
-        'protobuf'
-      ).toLowerCase() === 'plain';
-    if (!plainMode) {
-      void this.identifyRadioWithRetry().then(() => this.probeAttachedNode(port));
-    } else {
-      void this.probeAttachedNode(port);
-    }
-
-    this.radioHeartbeatTimer = setInterval(() => {
-      void this.sendRadioHeartbeat().catch((err) =>
-        this.logger.warn(`Meshtastic keepalive: ${err instanceof Error ? err.message : err}`),
+    if (sendMode === 'meshcore') {
+      this.meshcoreParser = new MeshcoreFrameParser();
+      this.port.pipe(this.meshcoreParser);
+      this.meshcoreParser.on('data', (frame: Buffer) => this.handleMeshcoreFrame(frame));
+      void this.startMeshcore().catch((err) =>
+        this.logger.warn(`MeshCore handshake: ${err instanceof Error ? err.message : err}`),
       );
-    }, 15 * 1000);
+    } else {
+      // Always frame + handshake so a Meshtastic radio is detected regardless of protocol; text falls through to the protocol parser.
+      this.frameParser = new MeshtasticFrameParser();
+      this.port.pipe(this.frameParser);
+
+      this.frameParser.on('data', (event: MeshtasticFrameEvent) => {
+        if (event.type === 'frame') {
+          this.logger.log(`[FRAME] protobuf ${(event.data as Buffer).length}B`);
+          void this.handleMeshtasticFrame(event.data);
+        } else if (event.type === 'text') {
+          if (this.localRadio.num !== undefined) return;
+          const line = (event.data as string).trim();
+          if (!line) return;
+          if (this.handleNodeLine(line)) return;
+          if (this.heldTextLines) {
+            this.heldTextLines.push(line);
+            return;
+          }
+          this.logger.log(`[TEXT] ${line.slice(0, 200)}`);
+          this.processIncomingLine(line, 'serial');
+        }
+      });
+
+      this.frameParser.on('error', (err: Error) => {
+        this.logger.error(`Frame parser error: ${err.message}`, err.stack);
+      });
+
+      if (sendMode !== 'plain') {
+        void this.identifyRadioWithRetry().then(() => this.probeAttachedNode(port));
+      } else {
+        void this.probeAttachedNode(port);
+      }
+
+      this.radioHeartbeatTimer = setInterval(() => {
+        void this.sendRadioHeartbeat().catch((err) =>
+          this.logger.warn(`Meshtastic keepalive: ${err instanceof Error ? err.message : err}`),
+        );
+      }, 15 * 1000);
+    }
 
     this.port.on('error', (err) => {
       this.lastError = err.message;
@@ -1929,6 +2049,26 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
     for (const line of held) {
       this.logger.log(`[TEXT] ${line.slice(0, 200)}`);
       this.processIncomingLine(line, 'serial');
+    }
+  }
+
+  private handleMeshText(text: string): void {
+    this.incoming$.next(text);
+
+    const lines = text
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    lines.forEach((line) => this.noteDeviceLine(line));
+    const parsed = lines.flatMap((line) => this.protocolParser.parseLine(line));
+    if (parsed.length > 0) {
+      this.logger.debug({ parsed }, 'Parsed mesh text events');
+      parsed.forEach((event) => this.parsed$.next(event));
+      this.broadcastParsedEvents(parsed);
+    } else {
+      const rawEvent: SerialParseResult = { kind: 'raw', raw: text };
+      this.parsed$.next(rawEvent);
+      this.broadcastParsedEvents([rawEvent]);
     }
   }
 
@@ -2095,23 +2235,7 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
         if (!text) return;
 
         this.logger.debug({ text, from: nodeName, rssi }, 'Meshtastic text message');
-        this.incoming$.next(text);
-
-        const lines = text
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter(Boolean);
-        lines.forEach((line) => this.noteDeviceLine(line));
-        const parsed = lines.flatMap((line) => this.protocolParser.parseLine(line));
-        if (parsed.length > 0) {
-          this.logger.debug({ parsed }, 'Parsed protobuf text events');
-          parsed.forEach((event) => this.parsed$.next(event));
-          this.broadcastParsedEvents(parsed);
-        } else {
-          const rawEvent: SerialParseResult = { kind: 'raw', raw: text };
-          this.parsed$.next(rawEvent);
-          this.broadcastParsedEvents([rawEvent]);
-        }
+        this.handleMeshText(text);
         break;
       }
 
