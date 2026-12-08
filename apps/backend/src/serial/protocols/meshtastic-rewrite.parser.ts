@@ -89,8 +89,9 @@ const BASELINE_ACK_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*BASELINE_ACK:(?<status>[
 const TRI_RESULTS_START_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*TRIANGULATE_RESULTS_START/i;
 const TRI_RESULTS_END_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*TRIANGULATE_RESULTS_END/i;
 const TRI_RESULTS_NO_DATA_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*TRIANGULATE_RESULTS:NO_DATA/i;
-// Matches echoed @ALL TRIANGULATE_START commands to ignore them
-const TRI_START_ECHO_REGEX = /^(?:[A-Za-z0-9_.-]+:\s*)?@ALL\s+TRIANGULATE_START:/i;
+// Matches echoed @ALL TRIANGULATE_START and TRI_CYCLE_START commands to ignore them
+const TRI_START_ECHO_REGEX =
+  /^(?:[A-Za-z0-9_.-]+:\s*)?@ALL\s+(?:TRIANGULATE_START|TRI_CYCLE_START):/i;
 // Matches broadcast TRIANGULATE_START messages (without @ prefix): ALL TRIANGULATE_START:MAC:duration:nodeId:rfEnv
 const TRI_START_BROADCAST_REGEX =
   /^ALL\s+TRIANGULATE_START:(?<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}):(?<duration>\d+):(?<originNode>[A-Za-z0-9_-]+):(?<rfEnv>[0-4])$/i;
