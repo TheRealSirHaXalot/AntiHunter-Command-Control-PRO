@@ -130,6 +130,7 @@ Sentinel watches WiFi on each node for attacks: deauth and beacon floods, evil t
 
 - **Radio**: Config → Serial Connection → Radio shows the attached Meshtastic radio. Set its clock, GPS, screen, Bluetooth; reboot or clear its node list.
 - **Send settings**: Send Mode, hop limit and command channel, under Config → Serial Connection. See [Serial Hardware](#serial-hardware--meshtastic-sniffer).
+- **Device results**: the Command Center reads a node's scan results as plain `DEVICE:` lines or as compact `DV` frames, and asks the node again with `DEVICE_RESEND` for any `DV` frame that did not arrive.
 - **Status broadcast**: the command post can send its own `STATUS` to `@ALL` on a timer so other posts list it as a node. Off by default.
 - **Fleet Security**: control-post radio identity, per-node trust, and staged channel PSK rotation. Admin keys can't be changed over the air; set them over USB.
 - **Database panel**: Config → System Updates shows row counts. Admin only.
@@ -176,7 +177,7 @@ Create and edit geofences, tune alarm behavior, and jump to polygons on the map.
 
 #### Nodes
 
-Audit node health, connectivity, and telemetry history with quick map focus actions.
+Audit node health, connectivity, and telemetry history with quick map focus actions. **Command** on a node's row opens the Console with that node as the target, and **Command All Nodes** opens it on `@ALL`.
 
 ![Nodes list with health indicators](images/NodesFilled.png)
 
