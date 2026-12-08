@@ -130,6 +130,7 @@ Sentinel watches WiFi on each node for attacks: deauth and beacon floods, evil t
 
 - **Radio**: Config → Serial Connection → Radio shows the attached Meshtastic radio. Set its clock, GPS, screen, Bluetooth; reboot or clear its node list.
 - **Send settings**: Send Mode, hop limit and command channel, under Config → Serial Connection. See [Serial Hardware](#serial-hardware--meshtastic-sniffer).
+- **Device results**: the Command Center reads a node's scan results as plain `DEVICE:` lines or as compact `DV` frames, and asks the node again with `DEVICE_RESEND` for any `DV` frame that did not arrive.
 - **Status broadcast**: the command post can send its own `STATUS` to `@ALL` on a timer so other posts list it as a node. Off by default.
 - **Fleet Security**: control-post radio identity, per-node trust, and staged channel PSK rotation. Admin keys can't be changed over the air; set them over USB.
 - **Database panel**: Config → System Updates shows row counts. Admin only.
@@ -176,7 +177,7 @@ Create and edit geofences, tune alarm behavior, and jump to polygons on the map.
 
 #### Nodes
 
-Audit node health, connectivity, and telemetry history with quick map focus actions.
+Audit node health, connectivity, and telemetry history with quick map focus actions. **Command** on a node's row opens the Console with that node as the target, and **Command All Nodes** opens it on `@ALL`.
 
 ![Nodes list with health indicators](images/NodesFilled.png)
 
@@ -288,7 +289,14 @@ Configure federation per site in **Config -> MQTT** (or directly via the `MqttCo
 **Environment defaults:**  
 Set `SITE_ID` to the local site identifier (defaults to `default`). Each Command Center deployment **must use a unique `SITE_ID`** so MQTT replication distinguishes the origin site (e.g., `SITE_ID=alpha`, `SITE_ID=bravo`). Restart the backend after changing it. Optional flags like `MQTT_ENABLED`, `MQTT_COMMANDS_ENABLED`, and `MQTT_NAMESPACE` seed runtime config before any database records exist.
 
-> **Tip:** Set `SITE_ID` (and optionally `SITE_NAME`) in the root `.env` **before** running `pnpm prisma db seed`. The seed script now creates the initial `Site`, `SerialConfig`, and `MqttConfig` rows with that identifier, so make sure it matches the value you expect the backend to advertise.
+> **Tip:** Set `SITE_ID` (and optionally `SITE_NAME`) **before** the first start, in the file your install reads. The seed script creates the initial `Site`, `SerialConfig`, and `MqttConfig` rows with that identifier, and the backend creates the `Site` row at startup if it is missing.
+
+| Install | File for `SITE_ID` and `SITE_NAME` |
+| ------- | ---------------------------------- |
+| Docker (`docker-compose`) | Root `.env`. Compose passes both to the backend. |
+| Native (`setup-local.sh`, `deploy-production.sh`, `pnpm`) | `apps/backend/.env`. The backend, Prisma and the seed read it. |
+
+> **Docker upgrade:** earlier `docker-compose.yml` files did not pass `SITE_ID`, so Docker installs ran as `default` whatever the root `.env` said. If your root `.env` sets another `SITE_ID`, set it to `default` to keep existing data under the same site.
 
 ## Security & Hardening
 
@@ -737,6 +745,7 @@ Each Command Center installation owns a single local LoRa gateway, so the serial
 - Changing the env defaults later? Use the UI/API (or delete the lone `SerialConfig` row) to reapply them. `SITE_ID` still labels events for federation, but it no longer influences serial persistence.
 - The Serial card also shows a **Detected Ports** dropdown (populated from `GET /serial/ports`) and a **Reset to defaults** button (`POST /serial/config/reset`). Use them to quickly switch USB devices or re-seed from the current env without touching the database manually.
 - **Send Mode**: `protobuf` for a Meshtastic radio on USB, `plain` for an AntiHunter node wired directly.
+- **Node wired directly**: commands for that node go straight to it. Commands for other nodes or `@ALL` go out through the node as `FLEET_SEND`, and only `SCHED_ADD`, `SCHED_LIST`, `SCHED_DEL`, `DEVICE_SCAN_START`, `SCAN_START`, `STOP`, `STATUS`, `CAMPAIGN_START`, `CAMPAIGN_STOP`, `CAMPAIGN_STATUS`, `BLE_CLASSIFY`, `CALIBRATE` and `CALIBRATE_RESET` can go that way. The Command Center refuses any other command for another node and says which commands it can send. To send every command to every node, connect a Meshtastic radio instead.
 
 ### Two-Factor Authentication (optional)
 

@@ -710,6 +710,7 @@ export interface SerialState {
   baudRate?: number | null;
   lastError?: string | null;
   protocol?: string | null;
+  attachedNode?: string | null;
 }
 
 export type TakProtocol = 'UDP' | 'TCP' | 'HTTPS';

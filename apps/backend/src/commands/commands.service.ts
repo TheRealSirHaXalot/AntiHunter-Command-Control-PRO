@@ -11,6 +11,13 @@ import { SerialCommandAck, SerialCommandResult } from '../serial/serial.types';
 import { TriangulationSessionService } from '../triangulation/triangulation-session.service';
 import { SendCommandDto } from './dto/send-command.dto';
 
+const SENTINEL_ACK_TYPES = new Set([
+  'SENTINEL_ON_ACK',
+  'SENTINEL_OFF_ACK',
+  'SENTINEL_MODE_ACK',
+  'SENTINEL_BOOT_ACK',
+]);
+
 const ACK_TO_COMMAND: Record<string, string | string[]> = {
   SCAN_ACK: 'SCAN_START',
   DEVICE_SCAN_ACK: 'DEVICE_SCAN_START',
@@ -23,7 +30,9 @@ const ACK_TO_COMMAND: Record<string, string | string[]> = {
   BASELINE_ACK: 'BASELINE_START',
   TRIANGULATE_ACK: 'TRIANGULATE_START',
   TRIANGULATE_STOP_ACK: 'TRIANGULATE_STOP',
-  ERASE_ACK: 'ERASE_FORCE',
+  ERASE_ACK: ['ERASE_FORCE', 'ERASE_CANCEL'],
+  ERASE_CANCEL_ACK: 'ERASE_CANCEL',
+  ERASE_TOKEN: 'ERASE_REQUEST',
   CHANNELS_ACK: 'CONFIG_CHANNELS',
   TARGETS_ACK: 'CONFIG_TARGETS',
   AUTOERASE_ACK: 'AUTOERASE_ENABLE',
@@ -67,6 +76,8 @@ const ACK_TO_COMMAND: Record<string, string | string[]> = {
   RANDOMIZATION_RESET_ACK: 'RANDOMIZATION_RESET',
   DETECT_CLEAR_ACK: 'DETECT_CLEAR',
   RADIO_KNOWN_ACK: ['RADIO_KNOWN_ADD', 'RADIO_KNOWN_DEL', 'RADIO_KNOWN_CLEAR'],
+  SELF_RADIO_SET_ACK: 'SELF_RADIO_SET',
+  SELF_RADIO_CLEAR_ACK: 'SELF_RADIO_CLEAR',
 };
 
 export interface CommandState {
@@ -254,7 +265,11 @@ export class CommandsService {
       return;
     }
 
-    const status = this.deriveStatusFromAck(ack.status, command.status);
+    const status = SENTINEL_ACK_TYPES.has(ack.ackType)
+      ? /^FAIL/i.test(ack.status)
+        ? 'ERROR'
+        : 'OK'
+      : this.deriveStatusFromAck(ack.status, command.status);
     const finishedAt =
       status === 'OK' || status === 'ERROR' ? new Date() : (command.finishedAt ?? undefined);
 
@@ -570,8 +585,30 @@ export class CommandsService {
     if (['COMPLETE', 'STOPPED', 'OK', 'FINISHED'].includes(normalized)) {
       return 'OK';
     }
-    if (['ERROR', 'FAILED', 'TIMEOUT'].includes(normalized)) {
+    if (
+      [
+        'ERROR',
+        'FAILED',
+        'TIMEOUT',
+        'DENIED',
+        'DENIED_NO_PSK',
+        'SET_KEY_FIRST',
+        'BAD_TIER',
+        'BAD_FORMAT',
+        'INVALID',
+        'RATE_LIMITED',
+        'ERR',
+        'NOT_FOUND',
+      ].includes(normalized)
+    ) {
       return 'ERROR';
+    }
+    if (
+      ['START', 'STOP', 'DELETED', 'CLEARED', 'RESET', 'REPAIRED', 'WATCHING', 'CANCELED'].includes(
+        normalized,
+      )
+    ) {
+      return 'OK';
     }
     return current === 'PENDING' ? 'SENT' : current;
   }

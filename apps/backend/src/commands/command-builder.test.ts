@@ -166,6 +166,29 @@ check('reset and clear commands send no parameters', () => {
   }
 });
 
+check('SELF_RADIO commands build the firmware lines', () => {
+  assert.equal(
+    buildCommandPayload({ target: '@AHC5', name: 'SELF_RADIO_SET', params: ['Meshtastic'] }).line,
+    '@AHC5 SELF_RADIO_SET:Meshtastic',
+  );
+  assert.equal(
+    buildCommandPayload({ target: '@AHC5', name: 'SELF_RADIO_GET', params: [] }).line,
+    '@AHC5 SELF_RADIO_GET',
+  );
+  assert.equal(
+    buildCommandPayload({ target: '@AHC5', name: 'SELF_RADIO_CLEAR', params: [] }).line,
+    '@AHC5 SELF_RADIO_CLEAR',
+  );
+});
+
+check('SELF_RADIO_SET rejects spaces, empty and over-long prefixes', () => {
+  for (const prefix of ['My Radio', '', 'ABCDEFGHIJKLM']) {
+    assert.throws(() =>
+      buildCommandPayload({ target: '@AHC5', name: 'SELF_RADIO_SET', params: [prefix] }),
+    );
+  }
+});
+
 check('RADIO_KNOWN_ADD normalizes MAC and radio type, keeps the name', () => {
   assert.equal(
     buildCommandPayload({
@@ -238,6 +261,29 @@ check('BLE_LONGRANGE sends 0 or 1 and rejects anything else', () => {
     buildCommandPayload({ target: '@ALL', name: 'BLE_LONGRANGE', params: ['2'] }),
   );
   assert.throws(() => buildCommandPayload({ target: '@ALL', name: 'BLE_LONGRANGE', params: [] }));
+});
+
+check('VIBSCAN_SET sends scan names and still takes numbers', () => {
+  assert.equal(
+    buildCommandPayload({
+      target: '@AH02',
+      name: 'VIBSCAN_SET',
+      params: ['1', 'target-scan', '60'],
+    }).line,
+    '@AH02 VIBSCAN_SET:1:target-scan:60',
+  );
+  assert.equal(
+    buildCommandPayload({ target: '@AH02', name: 'VIBSCAN_SET', params: ['1', 'PCAP', '0', '300'] })
+      .line,
+    '@AH02 VIBSCAN_SET:1:pcap:0:300',
+  );
+  assert.equal(
+    buildCommandPayload({ target: '@AH02', name: 'VIBSCAN_SET', params: ['1', '4', '60'] }).line,
+    '@AH02 VIBSCAN_SET:1:4:60',
+  );
+  assert.throws(() =>
+    buildCommandPayload({ target: '@AH02', name: 'VIBSCAN_SET', params: ['1', 'list-scan', '60'] }),
+  );
 });
 
 if (failed) {

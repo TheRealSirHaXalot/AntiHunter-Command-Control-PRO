@@ -40,10 +40,11 @@ import { useTrackingBannerStore } from '../stores/tracking-banner-store';
 import { useTrackingSessionStore } from '../stores/tracking-session-store';
 import { useTriangulationStore } from '../stores/triangulation-store';
 import { decryptText } from '../utils/chat-crypto';
+import { fleetCoordinationText } from '../utils/fleet-lines';
 
 const NOTIFICATION_CATEGORIES = new Set(['gps', 'status', 'console']);
 const DEVICE_LINE_REGEX =
-  /^(?:[A-Za-z0-9_-]+):?\s*DEVICE:(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?:\s+[A-Za-z0-9]+)?\s+-?\d+/i;
+  /^(?:[A-Za-z0-9_-]+):?\s*(?:DEVICE:(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?:\s+[A-Za-z0-9]+)?\s+-?\d+|DV\d+\|)/i;
 const DEVICE_FALLBACK_REGEX = /^[A-Za-z0-9_-]+\s+DEVICE:?$/i;
 const HTTP_LINK_REGEX = /^https?:\/\//i;
 
@@ -931,7 +932,17 @@ function parseEventPayload(
       const category = typeof base.category === 'string' ? base.category.toLowerCase() : undefined;
 
       if (category === 'mesh-coordination') {
-        return null;
+        const fleetText = fleetCoordinationText(base.data);
+        if (!fleetText) {
+          return null;
+        }
+        return {
+          message: fleetText,
+          level: 'notice',
+          source: 'notification',
+          timestamp: typeof base.timestamp === 'string' ? base.timestamp : undefined,
+          siteId: base.siteId,
+        };
       }
 
       const baseMessage = base.message ?? `Alert from ${base.nodeId ?? 'unknown node'}`;
@@ -1493,12 +1504,12 @@ function extractSentinelEvent(payload: unknown): SentinelEventResult | null {
   };
 }
 
-type BaselineEventResult =
+export type BaselineEventResult =
   | { mode: 'status'; status: BaselineNodeStatus }
   | { mode: 'anomaly'; anomaly: BaselineAnomalyEntry }
   | { mode: 'done'; done: BaselineDoneSummary };
 
-function extractBaselineEvent(payload: unknown): BaselineEventResult | null {
+export function extractBaselineEvent(payload: unknown, id?: string): BaselineEventResult | null {
   if (!payload || typeof payload !== 'object') {
     return null;
   }
@@ -1519,9 +1530,10 @@ function extractBaselineEvent(payload: unknown): BaselineEventResult | null {
   const str = (value: unknown): string | undefined =>
     typeof value === 'string' ? value : undefined;
   const makeId = () =>
-    typeof window !== 'undefined' && window.crypto?.randomUUID
+    id ??
+    (typeof window !== 'undefined' && window.crypto?.randomUUID
       ? window.crypto.randomUUID()
-      : `${nodeId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      : `${nodeId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
   if (category === 'baseline-done') {
     return {

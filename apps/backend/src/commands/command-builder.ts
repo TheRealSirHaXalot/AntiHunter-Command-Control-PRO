@@ -47,6 +47,7 @@ const COMMAND_HANDLERS = new Map<string, CommandHandler>([
   ['CONFIG_NODEID', handleConfigNodeId],
   ['SCAN_START', handleScanStart],
   ['DEVICE_SCAN_START', handleDeviceScanStart],
+  ['DEVICE_RESEND', handleDeviceResend],
   ['DRONE_START', handleTimedCommand],
   ['DEAUTH_START', handleTimedCommand],
   ['RANDOMIZATION_START', handleRandomizationStart],
@@ -123,6 +124,9 @@ const COMMAND_HANDLERS = new Map<string, CommandHandler>([
   ['RADIO_KNOWN_ADD', handleRadioKnownAdd],
   ['RADIO_KNOWN_DEL', handleRadioKnownDel],
   ['RADIO_KNOWN_CLEAR', expectNoParams],
+  ['SELF_RADIO_SET', handleSelfRadioSet],
+  ['SELF_RADIO_CLEAR', expectNoParams],
+  ['SELF_RADIO_GET', expectNoParams],
 ]);
 
 const MESH_RADIO_TYPES = new Map([
@@ -130,6 +134,7 @@ const MESH_RADIO_TYPES = new Map([
   ['MESHCORE', 'MeshCore'],
 ]);
 const MESH_RADIO_NAME_PATTERN = /^[\x20-\x7E]{1,31}$/;
+const SELF_RADIO_PREFIX_PATTERN = /^[\x21-\x7E]{1,12}$/;
 
 const CAMPAIGN_NAME_PATTERN = /^[A-Za-z0-9_-]{1,23}$/;
 const SCHED_AT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
@@ -155,6 +160,7 @@ const SINGLE_NODE_COMMANDS = new Set<string>([
   'AUTOERASE_ENABLE',
   'AUTOERASE_DISABLE',
   'CALIBRATE',
+  'DEVICE_RESEND',
 ]);
 
 export function buildCommandPayload(input: CommandBuildInput): CommandBuildOutput {
@@ -284,6 +290,16 @@ function handleRadioKnownAdd(params: string[]): string[] {
   return name ? [mac, radio, name] : [mac, radio];
 }
 
+function handleSelfRadioSet(params: string[]): string[] {
+  const prefix = params[0]?.trim() ?? '';
+  if (params.length !== 1 || !SELF_RADIO_PREFIX_PATTERN.test(prefix)) {
+    throw new BadRequestException(
+      'SELF_RADIO_SET expects a name prefix of 1-12 characters with no spaces.',
+    );
+  }
+  return [prefix];
+}
+
 function handleRadioKnownDel(params: string[]): string[] {
   if (params.length !== 1) {
     throw new BadRequestException('RADIO_KNOWN_DEL expects a MAC address.');
@@ -346,6 +362,23 @@ function handleDeviceScanStart(params: string[]): string[] {
     }
   }
   return output;
+}
+
+function handleDeviceResend(params: string[]): string[] {
+  if (params.length < 1 || params.length > 2) {
+    throw new BadRequestException(
+      'DEVICE_RESEND expects a request number and optional comma-separated message numbers.',
+    );
+  }
+  const round = params[0].trim();
+  if (!/^\d{1,4}$/.test(round) || Number(round) < 1) {
+    throw new BadRequestException('DEVICE_RESEND request number must be 1-9999.');
+  }
+  const frames = (params[1] ?? '').trim();
+  if (frames && !/^\d{1,4}(,\d{1,4})*$/.test(frames)) {
+    throw new BadRequestException('DEVICE_RESEND message numbers must be like 4,9,12.');
+  }
+  return [round, frames];
 }
 
 function handleTimedCommand(params: string[]): string[] {
@@ -973,6 +1006,18 @@ function handleSchedDel(params: string[]): string[] {
   return [index.toString()];
 }
 
+const VIBSCAN_MODE_NAMES = [
+  'none',
+  'device-scan',
+  'probe-scan',
+  'randomization-detection',
+  'target-scan',
+  'drone-detection',
+  'deauth',
+  'baseline',
+  'pcap',
+] as const;
+
 function handleVibScanSet(params: string[]): string[] {
   if (params.length < 3 || params.length > 5) {
     throw new BadRequestException(
@@ -986,11 +1031,11 @@ function handleVibScanSet(params: string[]): string[] {
     }
     return value.toString();
   };
-  const output = [
-    int(params[0], 'enabled', 0, 1),
-    int(params[1], 'mode', 0, 8),
-    int(params[2], 'duration', 0, 65_535),
-  ];
+  const modeName = params[1].toLowerCase();
+  const mode = VIBSCAN_MODE_NAMES.includes(modeName as (typeof VIBSCAN_MODE_NAMES)[number])
+    ? modeName
+    : int(params[1], 'mode', 0, 8);
+  const output = [int(params[0], 'enabled', 0, 1), mode, int(params[2], 'duration', 0, 65_535)];
   if (params.length >= 4) {
     output.push(int(params[3], 'cooldown', 5, 86_400));
   }

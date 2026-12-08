@@ -341,6 +341,17 @@ export function NodesPage() {
     [gotoOnMap, navigate],
   );
 
+  const handleCommand = useCallback(
+    (row: NodeRow) => {
+      const params = new URLSearchParams({ node: row.nodeId });
+      if (row.siteId) {
+        params.set('site', row.siteId);
+      }
+      navigate(`/console?${params.toString()}`);
+    },
+    [navigate],
+  );
+
   const handleSort = useCallback(
     (column: NodeSortKey) => {
       if (sortKey === column) {
@@ -425,6 +436,17 @@ export function NodesPage() {
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
+          <button
+            type="button"
+            className="control-chip"
+            onClick={() => navigate('/console?target=ALL')}
+            disabled={!canSendCommands}
+            title={
+              canSendCommands ? 'Send a command to every node' : 'Requires OPERATOR or ADMIN role'
+            }
+          >
+            Command All Nodes
+          </button>
           <button type="button" className="control-chip" onClick={handleClearNodes}>
             Clear Nodes
           </button>
@@ -543,6 +565,19 @@ export function NodesPage() {
                   </td>
                   <td className="actions-cell actions-cell--nodes">
                     <div className="node-actions-wrapper">
+                      <button
+                        type="button"
+                        className="control-chip"
+                        onClick={() => handleCommand(row)}
+                        disabled={!canSendCommands}
+                        title={
+                          canSendCommands
+                            ? `Send a command to ${row.nodeId}`
+                            : 'Requires OPERATOR or ADMIN role'
+                        }
+                      >
+                        Command
+                      </button>
                       <button
                         type="button"
                         className="control-chip"

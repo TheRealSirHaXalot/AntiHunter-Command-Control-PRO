@@ -14,6 +14,7 @@ import { SerialPortStream } from '@serialport/stream';
 import { randomUUID } from 'crypto';
 import { Observable, Subject } from 'rxjs';
 
+import { DeviceResendTracker } from './device-resend';
 import {
   ChannelRoleName,
   ChannelView,
@@ -22,7 +23,19 @@ import {
   SecurityUpdate,
 } from './fleet-admin.types';
 import { MeshtasticFrameEvent, MeshtasticFrameParser } from './meshtastic-frame-parser';
+import {
+  FleetSendReply,
+  isNodeMeshLine,
+  MESH_MESSAGE_BYTES,
+  NodeRoster,
+  NodeSendPlan,
+  parseFleetSendReply,
+  parseNodeRoster,
+  planNodeSend,
+  relayLineLength,
+} from './node-link';
 import { createParser, ProtocolKey } from './protocol-registry';
+import { stripRelayPrefix } from './relay-prefix';
 import {
   deserializeSerialParseResult,
   serializeSerialParseResult,
@@ -316,6 +329,11 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
   private frameParser?: MeshtasticFrameParser;
   private readonly meshNodeNames = new Map<number, string>();
   private localRadio: LocalRadioInfo = {};
+  private attachedNode?: NodeRoster;
+  private nodeRosterTimer?: NodeJS.Timeout;
+  private fleetSendWaiter?: (reply: FleetSendReply) => void;
+  private readonly deviceResend = new DeviceResendTracker(Math.floor(Math.random() * 9000) + 1);
+  private deviceResendTimer?: NodeJS.Timeout;
   private radioConfig: Record<string, unknown> = {};
   private readonly fleetTx = new Map<
     number,
@@ -1031,6 +1049,7 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
       baudRate: this.connectionOptions?.baudRate,
       lastError: this.lastError,
       protocol: this.connectionOptions?.protocol,
+      attachedNode: this.attachedNode?.node,
     };
   }
 
@@ -1265,7 +1284,9 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
         this.connectionOptions?.hopLimit ?? this.configService.get<number>('serial.hopLimit');
 
       const isMeshtasticRadio = this.localRadio.num !== undefined;
-      if (isMeshtasticRadio && sendMode !== 'plain') {
+      if (this.attachedNode && !isMeshtasticRadio) {
+        await this.sendViaNode(this.attachedNode.node, line);
+      } else if (isMeshtasticRadio && sendMode !== 'plain') {
         await this.sendMeshtasticCommand(line, {
           wantAck: false,
           hopLimit: Number.isFinite(hopLimit) ? (hopLimit as number) : undefined,
@@ -1273,11 +1294,151 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
       } else {
         await this.writeLine(line);
       }
+      if (!this.attachedNode || isMeshtasticRadio) this.noteDeviceCommand(line);
     }, isStopCommand);
+  }
+
+  private noteDeviceCommand(line: string): void {
+    const m = /^@(\S+)\s+(\S.*)$/.exec(line.trim());
+    if (!m) return;
+    const target = m[1].toUpperCase().replace(/^NODE_/, '');
+    this.deviceResend.commanded(target, m[2].trim(), Date.now());
+    if (!this.deviceResendTimer) {
+      this.deviceResendTimer = setInterval(() => void this.deviceResendTick(), 1000);
+    }
+  }
+
+  private noteDeviceLine(line: string): void {
+    if (this.attachedNode) return;
+    this.deviceResend.heard(line, Date.now());
+  }
+
+  private async deviceResendTick(): Promise<void> {
+    if (this.attachedNode) return;
+    const ask = this.deviceResend.nextAsk(Date.now());
+    if (ask.result === 'complete') {
+      this.logger.log(
+        `[FLEET DEV] ${ask.node} scan complete: ${ask.frames}/${ask.frames} frames, ${ask.rows} rows`,
+      );
+    } else if (ask.result === 'gave-up') {
+      this.logger.warn(
+        `[FLEET DEV] ${ask.node} scan incomplete: ${ask.missing} of ${ask.frames} frames never arrived, ${ask.rows} rows`,
+      );
+    } else if (ask.result === 'send') {
+      const [, round, frames] = ask.cmd.split(':');
+      try {
+        await this.queueCommandInternal({
+          id: randomUUID(),
+          target: `@${ask.node}`,
+          name: 'DEVICE_RESEND',
+          params: frames ? [round, frames] : [round],
+        });
+        this.logger.log(
+          `[FLEET DEV] ${ask.node} missing ${ask.missing} of ${ask.frames} frames, asked again: ${ask.cmd}`,
+        );
+      } catch (err) {
+        this.logger.warn(
+          `[FLEET DEV] ${ask.node} missing ${ask.missing} of ${ask.frames} frames, send failed: ${err instanceof Error ? err.message : err}`,
+        );
+      }
+    }
+  }
+
+  private async sendViaNode(attached: string, line: string): Promise<void> {
+    let plan: NodeSendPlan;
+    try {
+      plan = planNodeSend(attached, line);
+    } catch (err) {
+      throw new BadRequestException(err instanceof Error ? err.message : String(err));
+    }
+    for (const local of plan.lines) {
+      await this.writeBuffer(Buffer.from(`\n${local}\n`, 'utf8'));
+    }
+    if (plan.kind !== 'fleet') return;
+    const command = plan.fleetSend.slice(plan.fleetSend.indexOf(' ') + 1);
+    const target = plan.fleetSend.slice('FLEET_SEND:'.length, plan.fleetSend.indexOf(' '));
+    if (relayLineLength(attached, target, command) > MESH_MESSAGE_BYTES) {
+      this.logger.warn(
+        `${command.split(':')[0]} for ${target} fits one mesh message but is too long to be relayed; only nodes in range of ${attached} will get it`,
+      );
+    }
+    if (this.fleetSendWaiter) {
+      throw new BadRequestException(`Node ${attached} is still answering the last FLEET_SEND`);
+    }
+    const reply = await new Promise<FleetSendReply | undefined>((resolve) => {
+      const timer = setTimeout(() => {
+        this.fleetSendWaiter = undefined;
+        resolve(undefined);
+      }, 3000);
+      this.fleetSendWaiter = (r) => {
+        clearTimeout(timer);
+        this.fleetSendWaiter = undefined;
+        resolve(r);
+      };
+      this.writeBuffer(Buffer.from(`\n${plan.fleetSend}\n`, 'utf8')).catch((err) => {
+        clearTimeout(timer);
+        this.fleetSendWaiter = undefined;
+        this.lastError = err instanceof Error ? err.message : String(err);
+        resolve(undefined);
+      });
+    });
+    if (!reply) {
+      throw new BadRequestException(`Node ${attached} did not answer FLEET_SEND`);
+    }
+    if (reply.code !== 200) {
+      throw new BadRequestException(`Node ${attached}: FLEET_SEND ${reply.code} ${reply.message}`);
+    }
+  }
+
+  private async probeAttachedNode(port: SerialPortStream): Promise<void> {
+    if (this.port !== port || this.localRadio.num !== undefined) return;
+    await this.writeBuffer(Buffer.from('\nFLEET\n', 'utf8')).catch((err) =>
+      this.logger.warn(`Node roster request: ${err instanceof Error ? err.message : err}`),
+    );
+    if (!this.nodeRosterTimer) {
+      this.nodeRosterTimer = setInterval(() => void this.probeAttachedNode(port), 60 * 1000);
+    }
+  }
+
+  private handleNodeLine(line: string): boolean {
+    const roster = parseNodeRoster(line);
+    if (roster) {
+      if (this.attachedNode?.node !== roster.node) {
+        this.logger.log(`Plugged into node ${roster.node} over USB (${roster.peers.length} peers)`);
+      }
+      this.attachedNode = roster;
+      this.broadcastState();
+      return true;
+    }
+    if (line.startsWith('{"node":')) {
+      this.logger.warn(
+        `Node roster line not readable (${line.length} chars, ends "${line.slice(-60)}")`,
+      );
+      return true;
+    }
+    const reply = parseFleetSendReply(line);
+    if (reply) {
+      this.logger.log(`[NODE] FLEET_SEND:${reply.code} ${reply.message}`);
+      this.fleetSendWaiter?.(reply);
+      return true;
+    }
+    if (!this.attachedNode) return false;
+    return !isNodeMeshLine(line);
   }
 
   private cleanup(): void {
     this.heldTextLines = undefined;
+    if (this.nodeRosterTimer) {
+      clearInterval(this.nodeRosterTimer);
+      this.nodeRosterTimer = undefined;
+    }
+    this.attachedNode = undefined;
+    this.fleetSendWaiter = undefined;
+    if (this.deviceResendTimer) {
+      clearInterval(this.deviceResendTimer);
+      this.deviceResendTimer = undefined;
+    }
+    this.deviceResend.reset();
     if (this.radioHeartbeatTimer) {
       clearInterval(this.radioHeartbeatTimer);
       this.radioHeartbeatTimer = undefined;
@@ -1646,6 +1807,7 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
         if (this.localRadio.num !== undefined) return;
         const line = (event.data as string).trim();
         if (!line) return;
+        if (this.handleNodeLine(line)) return;
         if (this.heldTextLines) {
           this.heldTextLines.push(line);
           return;
@@ -1666,7 +1828,9 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
         'protobuf'
       ).toLowerCase() === 'plain';
     if (!plainMode) {
-      void this.identifyRadioWithRetry();
+      void this.identifyRadioWithRetry().then(() => this.probeAttachedNode(port));
+    } else {
+      void this.probeAttachedNode(port);
     }
 
     this.radioHeartbeatTimer = setInterval(() => {
@@ -1933,11 +2097,12 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
         this.logger.debug({ text, from: nodeName, rssi }, 'Meshtastic text message');
         this.incoming$.next(text);
 
-        const parsed = text
+        const lines = text
           .split(/\r?\n/)
           .map((line) => line.trim())
-          .filter(Boolean)
-          .flatMap((line) => this.protocolParser.parseLine(line));
+          .filter(Boolean);
+        lines.forEach((line) => this.noteDeviceLine(line));
+        const parsed = lines.flatMap((line) => this.protocolParser.parseLine(line));
         if (parsed.length > 0) {
           this.logger.debug({ parsed }, 'Parsed protobuf text events');
           parsed.forEach((event) => this.parsed$.next(event));
@@ -2613,6 +2778,7 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
         }
       }
 
+      this.noteDeviceLine(coreContent);
       this.incoming$.next(part);
       try {
         const parsed = this.protocolParser.parseLine(part);
@@ -2696,18 +2862,7 @@ function sanitizeLine(value: string): string {
   // "RLAY: AH5: TAMPER_DETECTED:..."). The original format is "nodeId: KEYWORD"
   // and the hop adds "relayName: " in front. We detect by checking if the second
   // token is a plain node ID (not a keyword) and the third token IS a keyword.
-  const HOP_KEYWORD_RE =
-    /^(?:STATUS|SUMMARY|Target|DEVICE|DRONE|ATTACK|ANOMALY|VIBRATION|VIBRATION_STATUS|VIBRATION_ON_ACK|VIBRATION_OFF_ACK|SETUP_MODE|SETUP_COMPLETE|TAMPER_DETECTED|TAMPER_CANCELLED|ERASE_|AUTOERASE_|BASELINE_STATUS|BASELINE_ACK|BATTERY_SAVER_STATUS|BATTERY_SAVER_START_ACK|BATTERY_SAVER_STOP_ACK|HEARTBEAT|STARTUP|GPS|TRIANGULATE|TARGET_DATA|T_D:|T_C:|T_F:|IDENTITY|RANDOMIZATION|RANDOMIZATION_DONE|SCAN_DONE|DEAUTH_DONE|DRONE_DONE|BASELINE_DONE|LIST_SCAN_DONE|PROBE_DONE|PROBE_HIT|PROBE_ACK|PCAP_|SCAN_ACK|DEVICE_SCAN_ACK|DRONE_ACK|DEAUTH_ACK|CONFIG_ACK|STOP_ACK|REBOOT_ACK|HB_ACK|TRI_START|WIPE_TOKEN|ERASE_TOKEN|RTC_SYNC|TIME_SYNC|CODES:|EVILTWIN|OWE_ABUSE|PMKID_|EAPOL_BAIT|HSHK|KARMA_|PWNAGOTCHI|PROBE_FLOOD|SAE_DOS|DEAUTH_FLOOD|DEAUTH_FORGE|DEAUTH_AP_TARGETED|BEACON_|ASSOC_SLEEP|AUTH_FLOOD|SSID_CONFUSION|FRAG|ATTACKER_HUNT|RECON|JAMMING|SENTINEL|GROUP_ACK|DETECT_CFG|INCIDENTS|DEDUP_CLEAR_ACK|FACTORY_RESET|MESH_SPOOF_SELF|MESH_FLOOD|MESH_CMD_INJECT|DEVICE_DISAPPEARED|RID_|TOF_|BLOOM|IDHASH|CHAN_ASSIGN|CSI_|CAMPAIGN_|SCHED_|BASELINE_WATCH|BASELINE_RESET|PROBE_DB_CLEAR|CALIBRATE_|BATTERY_SAVER|RADIO_DETECTED|RADIO_KNOWN_|CSA_SPOOF|QUIET_ABUSE|VIBSCAN_|ATTACKER_TRILAT|DETECT_|QUORUM_|HUNT_COOLDOWN|MESH_TX_CANCEL|SD_REPAIR|TRI_ACK|Time:)/i;
-  const hopMatch = /^([A-Za-z0-9_-]{1,6}):\s+([A-Za-z0-9_.:-]+:\s+)(.+)$/i.exec(cleaned);
-  if (hopMatch) {
-    const secondToken = hopMatch[2].replace(/[:\s]+$/, '');
-    const thirdPart = hopMatch[3].trim();
-    const secondIsKeyword = HOP_KEYWORD_RE.test(secondToken);
-    const thirdIsKeyword = HOP_KEYWORD_RE.test(thirdPart);
-    if (!secondIsKeyword && thirdIsKeyword) {
-      cleaned = (hopMatch[2] + hopMatch[3]).trim();
-    }
-  }
+  cleaned = stripRelayPrefix(cleaned);
 
   // Strip leading ANSI fragment residue like "0m"
   cleaned = cleaned.replace(/^0m\s*/i, '');

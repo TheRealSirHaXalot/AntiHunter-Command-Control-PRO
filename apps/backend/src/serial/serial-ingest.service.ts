@@ -11,6 +11,7 @@ import {
   SerialTargetDetected,
 } from './serial.types';
 import { AlertRulesEngineService } from '../alert-rules/alert-rules-engine.service';
+import { BaselineEventsService } from '../baseline-events/baseline-events.service';
 import { CampaignsService } from '../campaigns/campaigns.service';
 import { CommandsService } from '../commands/commands.service';
 import { DronesService } from '../drones/drones.service';
@@ -113,6 +114,7 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
     private readonly probeInventoryService: ProbeInventoryService,
     private readonly campaignsService: CampaignsService,
     private readonly knownRadios: KnownRadiosService,
+    private readonly baselineEvents: BaselineEventsService,
     configService: ConfigService,
   ) {
     const concurrency = Math.max(1, configService.get<number>('serial.ingestConcurrency', 1));
@@ -359,8 +361,8 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
           const temperatureProvided = temperatureC !== undefined || temperatureF !== undefined;
           const temperatureUpdatedAt = temperatureProvided ? timestamp : undefined;
           const sanitizedMessage = this.sanitizeMessage(event.message);
-          this.gateway.emitEvent({
-            type: 'event.alert',
+          const alertPayload = {
+            type: 'event.alert' as const,
             timestamp: timestamp.toISOString(),
             level: event.level,
             category: event.category,
@@ -371,7 +373,9 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
             data: event.data,
             raw: event.raw,
             siteId,
-          });
+          };
+          this.gateway.emitEvent(alertPayload);
+          void this.baselineEvents.record(alertPayload);
           const allowNodePositionUpdate = (() => {
             if (!event.category) return false;
             const normalized = event.category.toLowerCase();
@@ -495,7 +499,8 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
               Number.isFinite(triLat) &&
               Number.isFinite(triLon) &&
               !(triLat === 0 && triLon === 0);
-            if (macFromData && hasValidTriangulationPosition && event.nodeId) {
+            const isNodeReading = triData.stage === undefined;
+            if (macFromData && isNodeReading && hasValidTriangulationPosition && event.nodeId) {
               const macString = String(macFromData);
               const isTriangulationActive = this.triangulationSessionService.isActive(
                 macString,
@@ -595,6 +600,7 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
                     `confidence=${confidence?.toFixed(2)} uncertainty=${uncertainty?.toFixed(1)}m`,
                 );
 
+                await this.ensureTriangulatedTarget(macString, siteId);
                 await this.targetsService
                   .applyTrackingEstimate(
                     macString,
@@ -636,8 +642,8 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
               );
               // T_C is informational - T_F should be the primary update
               // Only apply if we haven't received T_F yet
-              void this.targetsService
-                .applyTrackingEstimate(macString, lat, lon, siteId)
+              void this.ensureTriangulatedTarget(macString, siteId)
+                .then(() => this.targetsService.applyTrackingEstimate(macString, lat, lon, siteId))
                 .catch((error) =>
                   this.logger.warn(
                     `Failed to apply T_C result for ${macString}: ${
@@ -865,6 +871,18 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
             ),
           );
         break;
+    }
+  }
+
+  private async ensureTriangulatedTarget(mac: string, siteId: string | null): Promise<void> {
+    try {
+      await this.targetsService.ensureTargetExists(mac, siteId);
+    } catch (error) {
+      this.logger.warn(
+        `Failed to ensure target exists for ${mac}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
     }
   }
 

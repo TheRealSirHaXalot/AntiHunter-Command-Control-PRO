@@ -5790,6 +5790,14 @@ body.theme-dark .strategy-table__row--selected {
   min-width: 200px;
 }
 
+.actions-cell--nodes .node-actions-wrapper {
+  flex-wrap: wrap;
+}
+
+.actions-cell--nodes .control-chip {
+  white-space: nowrap;
+}
+
 .battery-saver-dialog {
   max-width: 440px;
   width: 100%;

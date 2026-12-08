@@ -3099,6 +3099,12 @@ export function ConfigPage() {
                   .
                 </p>
               ) : null}
+              {serialState?.attachedNode ? (
+                <p className="config-hint">
+                  Plugged into node <strong>{serialState.attachedNode}</strong> over USB. Commands
+                  for other nodes go out through it with FLEET_SEND.
+                </p>
+              ) : null}
             </header>
             <div className="config-card__body">
               <div className="controls-row config-header-controls serial-card-controls">

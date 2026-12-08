@@ -19,4 +19,5 @@ export interface SerialState {
   baudRate?: number;
   lastError?: string;
   protocol?: ProtocolKey;
+  attachedNode?: string;
 }
