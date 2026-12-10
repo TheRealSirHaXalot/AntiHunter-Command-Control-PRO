@@ -856,7 +856,7 @@ Seed inserts singleton config rows (AppConfig, AlarmConfig, VisualConfig, Covera
 pnpm update-db
 ```
 
-Runs on every `pnpm AHCC`, `pnpm dev`, setup/deploy script and Docker start. It regenerates the Prisma client, applies migrations, baselines a database with no migration history, then checks the live schema against this version.
+Runs on every `pnpm AHCC`, `pnpm dev`, setup/deploy script and Docker start. `pnpm AHCC` and `pnpm dev` skip it when the schema, migrations, Prisma client and the database's migration history are unchanged since its last clean run; `pnpm update-db` always runs it. It regenerates the Prisma client, applies migrations, baselines a database with no migration history, then checks the live schema against this version.
 
 On a mismatch (e.g. the database was used with another branch) it shows the differences and SQL, then asks:
 
