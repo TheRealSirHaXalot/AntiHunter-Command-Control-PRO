@@ -2933,6 +2933,63 @@ body.theme-dark .control-chip[disabled] {
   flex-direction: column;
   gap: 0.75rem;
 }
+.config-card__title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.config-card__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+  font-size: 0.85rem;
+}
+.info-pop {
+  position: relative;
+  display: inline-flex;
+}
+.info-pop__button {
+  display: inline-flex;
+  padding: 0.15rem;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+.info-pop__button:hover,
+.info-pop__button[aria-expanded='true'] {
+  color: var(--color-text);
+}
+.info-pop__panel {
+  position: absolute;
+  top: calc(100% + 0.35rem);
+  left: 0;
+  z-index: 30;
+  width: min(22rem, 80vw);
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--color-panel-border);
+  border-radius: 0.6rem;
+  background: var(--color-panel);
+  box-shadow: 0 8px 24px var(--color-panel-shadow);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--color-text);
+}
+.info-pop__panel dl {
+  margin: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+.info-pop__panel dt {
+  font-weight: 600;
+}
+.info-pop__panel dd {
+  margin: 0 0 0.25rem;
+  color: var(--color-text-muted);
+}
 .serial-actions {
   display: flex;
   flex-wrap: wrap;

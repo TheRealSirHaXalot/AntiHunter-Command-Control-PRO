@@ -30,6 +30,7 @@ import type {
   StartFaaSyncResponse,
 } from '../api/types';
 import { DatabaseStatsCard } from '../components/DatabaseStatsCard';
+import { InfoPop } from '../components/info-pop';
 import { RadioCard } from '../components/RadioCard';
 import { StatusBroadcastCard } from '../components/StatusBroadcastCard';
 import { applyAlertOverrides, extractAlertColors } from '../constants/alert-colors';
@@ -3104,29 +3105,50 @@ export function ConfigPage() {
 
           <section className={cardClass('serial')}>
             <header>
-              <h2>Serial Connection</h2>
-              <p>Review connection defaults and rate limits.</p>
-              {runtimeSiteLabel ? (
-                <p className="config-hint">
-                  Settings in this section apply to runtime site <strong>{runtimeSiteLabel}</strong>
-                  .
-                </p>
-              ) : null}
+              <div className="config-card__title">
+                <h2>Serial Connection</h2>
+                <InfoPop label="About serial connection">
+                  <dl>
+                    {runtimeSiteLabel ? (
+                      <>
+                        <dt>Site</dt>
+                        <dd>Applies to runtime site {runtimeSiteLabel}.</dd>
+                      </>
+                    ) : null}
+                    <dt>Auto-connect</dt>
+                    <dd>Reconnects on its own using these settings.</dd>
+                    <dt>Device Path</dt>
+                    <dd>COM port on Windows, /dev/tty* on Linux.</dd>
+                    <dt>Baud Rate</dt>
+                    <dd>Must match the device. 115200 for Meshtastic.</dd>
+                    <dt>Send Mode</dt>
+                    <dd>
+                      Protobuf: Meshtastic radio. MeshCore: MeshCore companion. Plain: AntiHunter
+                      node on USB.
+                    </dd>
+                    <dt>Node on USB</dt>
+                    <dd>Use as node sends commands for other nodes through it with FLEET_SEND.</dd>
+                    <dt>Data Bits / Parity / Stop Bits</dt>
+                    <dd>Leave at 8 / None / 1 unless the hardware needs otherwise.</dd>
+                    <dt>Delimiter</dt>
+                    <dd>Line ending. Blank detects it.</dd>
+                    <dt>Reconnect</dt>
+                    <dd>Base is the first retry delay; Max caps the backoff.</dd>
+                  </dl>
+                </InfoPop>
+              </div>
               {serialState?.attachedNode ? (
-                <p className="config-hint">
-                  Plugged into node <strong>{serialState.attachedNode}</strong> over USB. Commands
-                  for other nodes go out through it with FLEET_SEND.
-                </p>
+                <div className="config-card__status">
+                  Node <strong>{serialState.attachedNode}</strong> on USB
+                </div>
               ) : null}
               {serialState?.detectedNode ? (
-                <div className="config-hint">
+                <div className="config-card__status">
                   {serialState.attachedNode ? null : (
-                    <p>
-                      Node <strong>{serialState.detectedNode}</strong> is on this USB port.{' '}
-                      {serialState.detectedNodeUse === 'radio'
-                        ? 'It is used as a radio.'
-                        : 'Use it to command the mesh, or keep using the port as a radio?'}
-                    </p>
+                    <span>
+                      Node <strong>{serialState.detectedNode}</strong> on USB
+                      {serialState.detectedNodeUse === 'radio' ? ', used as radio' : ''}
+                    </span>
                   )}
                   <div className="controls-row">
                     {serialState.attachedNode ? null : (
@@ -3163,11 +3185,7 @@ export function ConfigPage() {
                 </div>
               ) : null}
               {!serialState?.detectedNode && serialState?.attachedNodeOldFirmware ? (
-                <p className="config-hint">
-                  Plugged into a node over USB whose firmware is too old to pass commands to other
-                  nodes. It runs commands sent to it. Update its firmware to command the rest of the
-                  mesh through it.
-                </p>
+                <div className="config-card__status">Node firmware too old to relay</div>
               ) : null}
             </header>
             <div className="config-card__body">
@@ -3205,9 +3223,6 @@ export function ConfigPage() {
                 />
                 Enable serial auto-connect
               </label>
-              <span className="config-hint">
-                When enabled, the ingest service reconnects automatically using the settings below.
-              </span>
               <div className="serial-actions">
                 <button
                   type="button"
@@ -3250,14 +3265,7 @@ export function ConfigPage() {
                     }
                   />
                 </div>
-                {serialPortsError ? (
-                  <span className="form-error">{serialPortsError}</span>
-                ) : (
-                  <span className="config-hint">
-                    Path to the radio / serial bridge. On Windows use COM ports, on Linux use
-                    /dev/tty*.
-                  </span>
-                )}
+                {serialPortsError ? <span className="form-error">{serialPortsError}</span> : null}
               </div>
               <div className="config-row">
                 <span className="config-label">Baud Rate</span>
@@ -3276,9 +3284,6 @@ export function ConfigPage() {
                     updateSerialSetting({ baud: value });
                   }}
                 />
-                <span className="config-hint">
-                  Must match the firmware setting on the connected device (115200 for Meshtastic).
-                </span>
               </div>
               <div className="config-row">
                 <span className="config-label">Send Mode</span>
@@ -3290,10 +3295,6 @@ export function ConfigPage() {
                   <option value="plain">Plain text line</option>
                   <option value="meshcore">MeshCore companion</option>
                 </select>
-                <span className="config-hint">
-                  Protobuf for a Meshtastic radio on USB. MeshCore for a MeshCore companion radio on
-                  USB. Plain for an AntiHunter node wired directly.
-                </span>
               </div>
               <div className="config-row">
                 <span className="config-label">Hop Limit</span>
@@ -3351,9 +3352,6 @@ export function ConfigPage() {
                     updateSerialSetting({ dataBits: value });
                   }}
                 />
-                <span className="config-hint">
-                  Most serial radios use 8 data bits. Adjust only for specialized hardware.
-                </span>
               </div>
               <div className="config-row">
                 <span className="config-label">Parity</span>
@@ -3367,9 +3365,6 @@ export function ConfigPage() {
                     </option>
                   ))}
                 </select>
-                <span className="config-hint">
-                  Leave as None unless the device requires parity bits for error checking.
-                </span>
               </div>
               <div className="config-row">
                 <span className="config-label">Stop Bits</span>
@@ -3385,9 +3380,6 @@ export function ConfigPage() {
                     </option>
                   ))}
                 </select>
-                <span className="config-hint">
-                  Typically 1; some equipment expects 2 stop bits on slower links.
-                </span>
               </div>
               <div className="config-row">
                 <span className="config-label">Delimiter</span>
@@ -3399,9 +3391,6 @@ export function ConfigPage() {
                   }
                   title="Use 'auto' to try CRLF and LF automatically. Common values: \n, \r\n."
                 />
-                <span className="config-hint">
-                  Line ending used to split incoming frames. Leave blank for automatic detection.
-                </span>
               </div>
               <div className="config-row">
                 <span className="config-label">Reconnect Base (ms)</span>
@@ -3419,9 +3408,6 @@ export function ConfigPage() {
                     updateSerialSetting({ reconnectBaseMs: value });
                   }}
                 />
-                <span className="config-hint">
-                  Initial backoff delay before retrying a disconnected serial link.
-                </span>
               </div>
               <div className="config-row">
                 <span className="config-label">Reconnect Max (ms)</span>
@@ -3439,9 +3425,6 @@ export function ConfigPage() {
                     updateSerialSetting({ reconnectMaxMs: value });
                   }}
                 />
-                <span className="config-hint">
-                  Upper bound for exponential backoff between reconnection attempts.
-                </span>
               </div>
               <div className="config-row">
                 <span className="config-label">Reconnect Jitter</span>
