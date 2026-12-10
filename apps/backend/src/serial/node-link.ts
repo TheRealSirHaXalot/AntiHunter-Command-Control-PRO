@@ -16,6 +16,16 @@ export const NODE_FLEET_SEND_COMMANDS = [
 
 export const MESH_MESSAGE_BYTES = 230;
 
+export const ESPRESSIF_USB_VENDOR_ID = '303a';
+
+export function isEspressifUsb(vendorId?: string): boolean {
+  return (vendorId ?? '').toLowerCase().replace(/^0x/, '') === ESPRESSIF_USB_VENDOR_ID;
+}
+
+export function isOldNodeFleetEcho(line: string): boolean {
+  return line.trim() === '[USB CMD] FLEET';
+}
+
 export interface NodeRoster {
   node: string;
   peers: string[];

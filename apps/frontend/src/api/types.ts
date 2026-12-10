@@ -711,6 +711,9 @@ export interface SerialState {
   lastError?: string | null;
   protocol?: string | null;
   attachedNode?: string | null;
+  detectedNode?: string | null;
+  detectedNodeUse?: 'node' | 'radio' | null;
+  attachedNodeOldFirmware?: boolean | null;
 }
 
 export type TakProtocol = 'UDP' | 'TCP' | 'HTTPS';

@@ -1446,6 +1446,18 @@ export function ConfigPage() {
     },
   });
 
+  const nodeChoiceMutation = useMutation({
+    mutationFn: (body: { node: string; use: 'node' | 'radio' }) =>
+      apiClient.post<SerialState>('/serial/node-choice', body),
+    onSuccess: (state) => {
+      queryClient.setQueryData(['serialState'], state);
+    },
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : 'Unable to save the node choice.';
+      setConfigNotice({ type: 'error', text: message });
+    },
+  });
+
   const serialDisconnectMutation = useMutation({
     mutationFn: () => apiClient.post<SerialState>('/serial/disconnect', {}),
     onSuccess: (state) => {
@@ -3104,6 +3116,57 @@ export function ConfigPage() {
                 <p className="config-hint">
                   Plugged into node <strong>{serialState.attachedNode}</strong> over USB. Commands
                   for other nodes go out through it with FLEET_SEND.
+                </p>
+              ) : null}
+              {serialState?.detectedNode ? (
+                <div className="config-hint">
+                  {serialState.attachedNode ? null : (
+                    <p>
+                      Node <strong>{serialState.detectedNode}</strong> is on this USB port.{' '}
+                      {serialState.detectedNodeUse === 'radio'
+                        ? 'It is used as a radio.'
+                        : 'Use it to command the mesh, or keep using the port as a radio?'}
+                    </p>
+                  )}
+                  <div className="controls-row">
+                    {serialState.attachedNode ? null : (
+                      <button
+                        type="button"
+                        className="control-chip"
+                        disabled={nodeChoiceMutation.isPending}
+                        onClick={() =>
+                          nodeChoiceMutation.mutate({
+                            node: serialState.detectedNode as string,
+                            use: 'node',
+                          })
+                        }
+                      >
+                        Use as node
+                      </button>
+                    )}
+                    {serialState.detectedNodeUse === 'radio' ? null : (
+                      <button
+                        type="button"
+                        className="control-chip"
+                        disabled={nodeChoiceMutation.isPending}
+                        onClick={() =>
+                          nodeChoiceMutation.mutate({
+                            node: serialState.detectedNode as string,
+                            use: 'radio',
+                          })
+                        }
+                      >
+                        Use as radio
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : null}
+              {!serialState?.detectedNode && serialState?.attachedNodeOldFirmware ? (
+                <p className="config-hint">
+                  Plugged into a node over USB whose firmware is too old to pass commands to other
+                  nodes. It runs commands sent to it. Update its firmware to command the rest of the
+                  mesh through it.
                 </p>
               ) : null}
             </header>

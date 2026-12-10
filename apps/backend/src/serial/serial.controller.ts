@@ -2,6 +2,7 @@ import { Body, Controller, Get, Post, Put } from '@nestjs/common';
 import { Role } from '@prisma/client';
 
 import { ConnectSerialDto } from './dto/connect-serial.dto';
+import { NodeChoiceDto } from './dto/node-choice.dto';
 import { SimulateSerialDto } from './dto/simulate-serial.dto';
 import { UpdateSerialConfigDto } from './dto/update-serial-config.dto';
 import { SerialConfigService } from './serial-config.service';
@@ -56,6 +57,12 @@ export class SerialController {
   @Post('connect')
   async connect(@Body() dto: ConnectSerialDto) {
     await this.serialService.connect(dto);
+    return this.serialService.getState();
+  }
+
+  @Post('node-choice')
+  setNodeChoice(@Body() dto: NodeChoiceDto) {
+    this.serialService.setNodeChoice(dto.node, dto.use);
     return this.serialService.getState();
   }
 

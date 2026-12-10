@@ -745,6 +745,7 @@ Each Command Center installation owns a single local LoRa gateway, so the serial
 - Changing the env defaults later? Use the UI/API (or delete the lone `SerialConfig` row) to reapply them. `SITE_ID` still labels events for federation, but it no longer influences serial persistence.
 - The Serial card also shows a **Detected Ports** dropdown (populated from `GET /serial/ports`) and a **Reset to defaults** button (`POST /serial/config/reset`). Use them to quickly switch USB devices or re-seed from the current env without touching the database manually.
 - **Send Mode**: `protobuf` for a Meshtastic radio on USB, `meshcore` for a MeshCore companion radio on USB, `plain` for an AntiHunter node wired directly.
+- **Node on USB**: when you plug in an AntiHunter node, the Serial card shows its ID with **Use as node** and **Use as radio**. The port works as a radio until you pick **Use as node**. A node on v1.0.4 or older firmware can't pass commands to other nodes, and the card says so.
 - **Node wired directly**: commands for that node go straight to it. Commands for other nodes or `@ALL` go out through the node as `FLEET_SEND`, and only `SCHED_ADD`, `SCHED_LIST`, `SCHED_DEL`, `DEVICE_SCAN_START`, `SCAN_START`, `STOP`, `STATUS`, `CAMPAIGN_START`, `CAMPAIGN_STOP`, `CAMPAIGN_STATUS`, `BLE_CLASSIFY`, `CALIBRATE` and `CALIBRATE_RESET` can go that way. The Command Center refuses any other command for another node and says which commands it can send. To send every command to every node, connect a Meshtastic radio instead.
 
 ### Two-Factor Authentication (optional)

@@ -35,7 +35,9 @@ import {
 import { MeshtasticFrameEvent, MeshtasticFrameParser } from './meshtastic-frame-parser';
 import {
   FleetSendReply,
+  isEspressifUsb,
   isNodeMeshLine,
+  isOldNodeFleetEcho,
   MESH_MESSAGE_BYTES,
   NodeRoster,
   NodeSendPlan,
@@ -344,6 +346,10 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
   private readonly meshNodeNames = new Map<number, string>();
   private localRadio: LocalRadioInfo = {};
   private attachedNode?: NodeRoster;
+  private attachedNodeOldFirmware = false;
+  private detectedNode?: NodeRoster;
+  private readonly nodeChoices = new Map<string, 'node' | 'radio'>();
+  private nodeRosterProbing = false;
   private nodeRosterTimer?: NodeJS.Timeout;
   private fleetSendWaiter?: (reply: FleetSendReply) => void;
   private readonly deviceResend = new DeviceResendTracker(Math.floor(Math.random() * 9000) + 1);
@@ -1064,6 +1070,9 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
       lastError: this.lastError,
       protocol: this.connectionOptions?.protocol,
       attachedNode: this.attachedNode?.node,
+      detectedNode: this.detectedNode?.node,
+      detectedNodeUse: this.detectedNode ? this.nodeChoices.get(this.detectedNode.node) : undefined,
+      attachedNodeOldFirmware: this.attachedNodeOldFirmware,
     };
   }
 
@@ -1406,24 +1415,83 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async probeAttachedNode(port: SerialPortStream): Promise<void> {
+  private async requestNodeRoster(port: SerialPortStream): Promise<void> {
     if (this.port !== port || this.localRadio.num !== undefined) return;
     await this.writeBuffer(Buffer.from('\nFLEET\n', 'utf8')).catch((err) =>
       this.logger.warn(`Node roster request: ${err instanceof Error ? err.message : err}`),
     );
+  }
+
+  private async probeAttachedNode(port: SerialPortStream): Promise<void> {
     if (!this.nodeRosterTimer) {
-      this.nodeRosterTimer = setInterval(() => void this.probeAttachedNode(port), 60 * 1000);
+      this.nodeRosterTimer = setInterval(() => void this.requestNodeRoster(port), 60 * 1000);
+    }
+    if (this.nodeRosterProbing) return;
+    this.nodeRosterProbing = true;
+    try {
+      for (let attempt = 0; attempt < 15; attempt += 1) {
+        if (this.port !== port || this.localRadio.num !== undefined) return;
+        if (this.detectedNode || this.attachedNodeOldFirmware) return;
+        await this.requestNodeRoster(port);
+        await delay(1000);
+      }
+    } finally {
+      this.nodeRosterProbing = false;
+    }
+  }
+
+  setNodeChoice(node: string, use: 'node' | 'radio'): void {
+    if (this.detectedNode?.node !== node) {
+      throw new BadRequestException(`Node ${node} is not on this USB port`);
+    }
+    this.nodeChoices.set(node, use);
+    this.applyNodeChoice();
+  }
+
+  private applyNodeChoice(): void {
+    const roster = this.detectedNode;
+    const useAsNode = roster !== undefined && this.nodeChoices.get(roster.node) === 'node';
+    const next = useAsNode ? roster : undefined;
+    if (this.attachedNode?.node !== next?.node) {
+      this.logger.log(
+        next
+          ? `Using node ${next.node} on USB to command the mesh`
+          : `Using the USB port as a radio${roster ? ` (node ${roster.node} not used as command node)` : ''}`,
+      );
+    }
+    this.attachedNode = next;
+    this.broadcastState();
+  }
+
+  private async isEspressifPort(path: string): Promise<boolean> {
+    try {
+      const ports = await getAvailablePorts();
+      const same = (p: string) => p.replace(/^\/dev\/cu\./, '/dev/tty.');
+      return isEspressifUsb(ports.find((p) => same(p.path) === same(path))?.vendorId);
+    } catch {
+      return false;
     }
   }
 
   private handleNodeLine(line: string): boolean {
     const roster = parseNodeRoster(line);
     if (roster) {
-      if (this.attachedNode?.node !== roster.node) {
-        this.logger.log(`Plugged into node ${roster.node} over USB (${roster.peers.length} peers)`);
+      if (this.detectedNode?.node !== roster.node) {
+        this.logger.log(`Node ${roster.node} found on USB (${roster.peers.length} peers)`);
       }
-      this.attachedNode = roster;
-      this.broadcastState();
+      this.detectedNode = roster;
+      this.attachedNodeOldFirmware = false;
+      this.applyNodeChoice();
+      return true;
+    }
+    if (isOldNodeFleetEcho(line)) {
+      if (!this.detectedNode && !this.attachedNodeOldFirmware) {
+        this.logger.warn(
+          'Plugged into a node over USB whose firmware has no FLEET; it runs commands sent to it but cannot pass them to other nodes. Update its firmware.',
+        );
+        this.attachedNodeOldFirmware = true;
+        this.broadcastState();
+      }
       return true;
     }
     if (line.startsWith('{"node":')) {
@@ -1449,6 +1517,8 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
       this.nodeRosterTimer = undefined;
     }
     this.attachedNode = undefined;
+    this.detectedNode = undefined;
+    this.attachedNodeOldFirmware = false;
     this.fleetSendWaiter = undefined;
     if (this.deviceResendTimer) {
       clearInterval(this.deviceResendTimer);
@@ -1947,6 +2017,9 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
       });
 
       if (sendMode !== 'plain') {
+        void this.isEspressifPort(path).then((espressif) => {
+          if (espressif) void this.probeAttachedNode(port);
+        });
         void this.identifyRadioWithRetry().then(() => this.probeAttachedNode(port));
       } else {
         void this.probeAttachedNode(port);

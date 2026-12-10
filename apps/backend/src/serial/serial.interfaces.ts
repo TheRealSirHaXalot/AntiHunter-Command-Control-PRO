@@ -20,4 +20,7 @@ export interface SerialState {
   lastError?: string;
   protocol?: ProtocolKey;
   attachedNode?: string;
+  detectedNode?: string;
+  detectedNodeUse?: 'node' | 'radio';
+  attachedNodeOldFirmware?: boolean;
 }

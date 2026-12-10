@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 
 import {
+  isEspressifUsb,
   isNodeMeshLine,
+  isOldNodeFleetEcho,
   nodeFleetSendAllowed,
   parseFleetSendReply,
   parseNodeRoster,
@@ -19,6 +21,21 @@ function check(name: string, fn: () => void): void {
     console.log(`  FAIL ${name}: ${(err as Error).message}`);
   }
 }
+
+check('Espressif USB vendor id is recognized in every listing form', () => {
+  assert.equal(isEspressifUsb('303a'), true);
+  assert.equal(isEspressifUsb('303A'), true);
+  assert.equal(isEspressifUsb('0x303a'), true);
+  assert.equal(isEspressifUsb('10c4'), false);
+  assert.equal(isEspressifUsb(undefined), false);
+});
+
+check('old node firmware echoes FLEET as a USB command', () => {
+  assert.equal(isOldNodeFleetEcho('[USB CMD] FLEET'), true);
+  assert.equal(isOldNodeFleetEcho('[USB CMD] FLEET\r'), true);
+  assert.equal(isOldNodeFleetEcho('[USB CMD] STATUS'), false);
+  assert.equal(isOldNodeFleetEcho('{"node":"AH01","peers":[]}'), false);
+});
 
 check('roster line names the node and its peers', () => {
   const line =
