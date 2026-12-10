@@ -35,7 +35,7 @@ const DRONE_NOFIX_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*DRONE:\s+(?<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})\s+ID:(?<droneId>[A-Za-z0-9_-]+)\s+R(?<rssi>-?\d+)(?:\s+ALT:(?<alt>-?\d+(?:\.\d+)?))?(?:\s+SPD:(?<spd>-?\d+(?:\.\d+)?))?/i;
 const DRONE_LOST_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*DRONE_LOST:\s*(?<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})(?:\s+ID:(?<droneId>\S+))?(?:\s+AGE:(?<age>\d+))?/i;
-const DEVICE_ROW_REGEX =
+export const DEVICE_ROW_REGEX =
   /^(?:DEVICE:)?(?<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}|[0-9A-Fa-f]{12})\s+(?<band>[A-Za-z])\s+(?<rssi>-?\d+)(?:\s+C(?<channel>\d+))?(?:\s+N:(?<name>.+))?/i;
 const DEVICE_ROW_NODE_TTL_MS = 5000;
 const DEVICE_FRAME_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*DV(?<seq>\d+)\|(?<rows>.+)$/;

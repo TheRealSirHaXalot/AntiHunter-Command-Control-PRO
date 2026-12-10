@@ -1,3 +1,5 @@
+import { DEVICE_ROW_REGEX } from './protocols/meshtastic-rewrite.parser';
+
 export const NODE_FLEET_SEND_COMMANDS = [
   'SCHED_ADD:',
   'SCHED_LIST',
@@ -64,7 +66,7 @@ export function parseFleetSendReply(line: string): FleetSendReply | null {
 }
 
 export function isNodeMeshLine(line: string): boolean {
-  return /^\[MESH (RX|TX)\]\s/.test(line);
+  return /^\[MESH (RX|TX)\]\s/.test(line) || DEVICE_ROW_REGEX.test(line);
 }
 
 export function nodeFleetSendAllowed(command: string): boolean {

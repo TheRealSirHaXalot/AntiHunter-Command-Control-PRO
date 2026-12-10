@@ -63,6 +63,9 @@ check('only mesh lines pass in node mode', () => {
   assert.ok(isNodeMeshLine('[MESH TX] AH01: STATUS: Mode:WiFi'));
   assert.ok(!isNodeMeshLine('[FLEET] Sent: AH01: FLEET_CMD:AH01-1a2b:1:@AH02 STOP'));
   assert.ok(!isNodeMeshLine('[MESH] Processing message'));
+  assert.ok(isNodeMeshLine('BE8214AC9D87 W -20 C6 N:Antihunter'));
+  assert.ok(isNodeMeshLine('5E22DAF01BB2 W -85 C6'));
+  assert.ok(!isNodeMeshLine('[HEAP] int=162564 largest=65524'));
 });
 
 check('FLEET_SEND list matches the firmware', () => {
