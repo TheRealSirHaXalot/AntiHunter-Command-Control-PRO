@@ -1417,6 +1417,7 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
 
   private async requestNodeRoster(port: SerialPortStream): Promise<void> {
     if (this.port !== port || this.localRadio.num !== undefined) return;
+    if (this.attachedNodeOldFirmware) return;
     await this.writeBuffer(Buffer.from('\nFLEET\n', 'utf8')).catch((err) =>
       this.logger.warn(`Node roster request: ${err instanceof Error ? err.message : err}`),
     );
@@ -1440,7 +1441,17 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  setNodeChoice(node: string, use: 'node' | 'radio'): void {
+  async setNodeChoice(node: string, use: 'node' | 'radio'): Promise<SerialState> {
+    if (this.shouldUseRpc()) {
+      const state = (await this.requestRpc('nodeChoice', { node, use })) as SerialState | undefined;
+      this.updateReplicaState(state);
+      return this.getState();
+    }
+    this.setNodeChoiceInternal(node, use);
+    return this.buildState();
+  }
+
+  private setNodeChoiceInternal(node: string, use: 'node' | 'radio'): void {
     if (this.detectedNode?.node !== node) {
       throw new BadRequestException(`Node ${node} is not on this USB port`);
     }
@@ -1901,7 +1912,8 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
 
     // Only use autoselect when no specific path is configured
     const hints = ['meshtastic', 'cp210', 'ch34', 'silicon', 'usb serial', 'ttyusb', 'ttyacm'];
-    const prioritized = ports
+    const usbPorts = ports.filter((port) => Boolean(port.vendorId));
+    const prioritized = usbPorts
       .filter((port) => {
         const haystack = `${port.manufacturer ?? ''} ${port.productId ?? ''} ${
           port.vendorId ?? ''
@@ -1911,7 +1923,7 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
       .map((port) => port.path)
       .filter((path) => !candidates.includes(path));
 
-    const others = ports
+    const others = usbPorts
       .map((port) => port.path)
       .filter((path) => !candidates.includes(path) && !prioritized.includes(path));
 
@@ -2719,6 +2731,12 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
           await this.radioActionInternal(payload as RadioAction);
           result = true;
           break;
+        case 'nodeChoice': {
+          const choice = payload as { node: string; use: 'node' | 'radio' };
+          this.setNodeChoiceInternal(choice.node, choice.use);
+          result = this.buildState();
+          break;
+        }
         default:
           throw new Error(`Unsupported serial RPC action: ${action}`);
       }

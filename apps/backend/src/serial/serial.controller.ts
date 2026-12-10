@@ -62,8 +62,7 @@ export class SerialController {
 
   @Post('node-choice')
   setNodeChoice(@Body() dto: NodeChoiceDto) {
-    this.serialService.setNodeChoice(dto.node, dto.use);
-    return this.serialService.getState();
+    return this.serialService.setNodeChoice(dto.node, dto.use);
   }
 
   @Post('disconnect')
