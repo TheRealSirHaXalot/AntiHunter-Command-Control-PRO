@@ -383,6 +383,7 @@ export interface AdsbAlertRule {
   severity: AlarmLevel;
   target: AdsbAlertTarget;
   conditions: AdsbAlertConditions;
+  alertRuleId?: string | null;
   notifyVisual?: boolean;
   notifyAudible?: boolean;
   notifyEmail?: boolean;
