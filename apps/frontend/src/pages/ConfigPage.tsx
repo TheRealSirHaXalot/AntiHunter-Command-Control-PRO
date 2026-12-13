@@ -242,6 +242,19 @@ const DEFAULT_ALARM_CONFIG: AlarmConfig = {
   backgroundAllowed: false,
 };
 
+const ALARM_LEVELS_BEFORE_MUTE_KEY = 'ahcc:alarmLevelsBeforeMute';
+
+function readAlarmLevelsBeforeMute(): Partial<AlarmConfig> {
+  try {
+    const saved: unknown = JSON.parse(
+      window.localStorage.getItem(ALARM_LEVELS_BEFORE_MUTE_KEY) ?? '{}',
+    );
+    return saved && typeof saved === 'object' ? (saved as Partial<AlarmConfig>) : {};
+  } catch {
+    return {};
+  }
+}
+
 interface FirewallFormState {
   enabled: boolean;
   defaultPolicy: FirewallPolicy;
@@ -582,8 +595,7 @@ export function ConfigPage() {
     'volumeDroneGeofence',
     'volumeDroneTelemetry',
   ];
-  const [muteAllAlarms, setMuteAllAlarms] = useState(false);
-  const savedVolumesRef = useRef<Partial<AlarmConfig>>({});
+  const muteAllAlarms = volumeKeys.every((key) => localAlarm[key] === 0);
 
   const appSettings = appSettingsState ?? appSettingsQuery.data ?? null;
   const serialConfig = serialConfigState ?? serialConfigQuery.data ?? null;
@@ -697,12 +709,23 @@ export function ConfigPage() {
 
   const alarmDebounceTimerRef = useRef<number | null>(null);
   const isAlarmInitializedRef = useRef(false);
+  const pendingAlarmRef = useRef<AlarmConfig | null>(null);
+  const updateAlarmConfigRef = useRef(updateAlarmConfig);
+  updateAlarmConfigRef.current = updateAlarmConfig;
+
+  useEffect(
+    () => () => {
+      if (pendingAlarmRef.current) {
+        updateAlarmConfigRef.current(pendingAlarmRef.current);
+      }
+    },
+    [],
+  );
 
   // Initialize localAlarm from server data
   useEffect(() => {
     if (alarmSettings?.config) {
       setLocalAlarm(alarmSettings.config);
-      isAlarmInitializedRef.current = true;
     }
   }, [alarmSettings?.config]);
 
@@ -716,28 +739,36 @@ export function ConfigPage() {
   const handleToggleMuteAll = () => {
     if (!localAlarm) return;
     if (!muteAllAlarms) {
-      const snapshot: Partial<AlarmConfig> = { ...localAlarm };
-      savedVolumesRef.current = snapshot;
+      const levels = volumeKeys.reduce(
+        (acc, key) => ({ ...acc, [key]: localAlarm[key] }),
+        {} as Partial<AlarmConfig>,
+      );
+      window.localStorage.setItem(ALARM_LEVELS_BEFORE_MUTE_KEY, JSON.stringify(levels));
       const muted = volumeKeys.reduce(
         (acc, key) => ({ ...acc, [key]: 0 }),
         {} as Partial<AlarmConfig>,
       );
       setVolumes(muted);
-      setMuteAllAlarms(true);
     } else {
+      const saved = readAlarmLevelsBeforeMute();
+      window.localStorage.removeItem(ALARM_LEVELS_BEFORE_MUTE_KEY);
       const restored = volumeKeys.reduce((acc, key) => {
-        const value = savedVolumesRef.current[key] ?? DEFAULT_ALARM_CONFIG[key];
+        const value = typeof saved[key] === 'number' ? saved[key] : DEFAULT_ALARM_CONFIG[key];
         return { ...acc, [key]: value };
       }, {} as Partial<AlarmConfig>);
       setVolumes(restored);
-      setMuteAllAlarms(false);
     }
   };
 
   // Debounce alarm config updates to prevent race conditions when sliding
   useEffect(() => {
     // Skip if not initialized yet
-    if (!isAlarmInitializedRef.current || !alarmSettings?.config) {
+    if (!alarmSettings?.config) {
+      return;
+    }
+    if (!isAlarmInitializedRef.current) {
+      isAlarmInitializedRef.current =
+        JSON.stringify(localAlarm) === JSON.stringify(alarmSettings.config);
       return;
     }
 
@@ -748,14 +779,17 @@ export function ConfigPage() {
 
     // Don't send updates if nothing changed
     if (JSON.stringify(localAlarm) === JSON.stringify(alarmSettings.config)) {
+      pendingAlarmRef.current = null;
       return;
     }
 
     console.log('Alarm config changed, scheduling update in 500ms...');
+    pendingAlarmRef.current = localAlarm;
 
     // Set a new timer to update after 500ms of no changes
     alarmDebounceTimerRef.current = window.setTimeout(() => {
       console.log('Sending alarm config update:', localAlarm);
+      pendingAlarmRef.current = null;
       updateAlarmConfig(localAlarm);
       alarmDebounceTimerRef.current = null;
     }, 500);
