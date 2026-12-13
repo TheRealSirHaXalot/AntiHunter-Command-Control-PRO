@@ -673,6 +673,16 @@ export class AdsbService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  private async adsbAddonActive(): Promise<boolean> {
+    const operators = await this.prisma.userPreference.count({
+      where: {
+        notifications: { path: ['addons', 'adsb'], equals: true },
+        user: { isActive: true },
+      },
+    });
+    return operators > 0;
+  }
+
   private stopPolling(): void {
     if (this.timer) {
       clearIntervalSafe(this.timer);
@@ -681,7 +691,7 @@ export class AdsbService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async poll(): Promise<void> {
-    if (!this.enabled) {
+    if (!this.enabled || !(await this.adsbAddonActive())) {
       return; // ignore scheduled polls when ADS-B is disabled
     }
     if (!this.feedUrl) {
