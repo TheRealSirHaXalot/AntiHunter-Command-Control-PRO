@@ -3,8 +3,10 @@ import { useState } from 'react';
 import { MdNotificationsActive, MdRefresh } from 'react-icons/md';
 import { NavLink } from 'react-router-dom';
 
+import { listAdsbAlertRules } from '../api/adsb';
 import { clearAlertRuleEvents, listAlertRuleEvents, listAlertRules } from '../api/alert-rules';
 import type { AlertRule, AlertRuleEvent } from '../api/types';
+import { useAuthStore } from '../stores/auth-store';
 
 export function AlertsEventLogPage() {
   const queryClient = useQueryClient();
@@ -27,11 +29,27 @@ export function AlertsEventLogPage() {
     refetchInterval: 15_000,
   });
 
-  const visibleRules = rulesQuery.data ?? [];
+  const addons = useAuthStore((state) => state.user?.preferences?.notifications?.addons);
+  const hiddenKinds = { adsb: !addons?.adsb, acars: !addons?.acars };
+  const aviationRulesQuery = useQuery({
+    queryKey: ['adsb-alert-rules'],
+    queryFn: listAdsbAlertRules,
+    enabled: hiddenKinds.adsb || hiddenKinds.acars,
+  });
+  const hiddenRuleIds = new Set(
+    (aviationRulesQuery.data ?? [])
+      .filter((rule) => hiddenKinds[rule.target])
+      .map((rule) => rule.alertRuleId ?? rule.id),
+  );
+  const kindHidden = (kind: unknown) => (kind === 'adsb' || kind === 'acars') && hiddenKinds[kind];
+
+  const visibleRules = (rulesQuery.data ?? []).filter((rule) => !hiddenRuleIds.has(rule.id));
   const selectedRule = selectedRuleId
     ? (visibleRules.find((rule) => rule.id === selectedRuleId) ?? null)
     : null;
-  const recentEvents: AlertRuleEvent[] = eventsQuery.data ?? [];
+  const recentEvents: AlertRuleEvent[] = (eventsQuery.data ?? []).filter(
+    (event) => !hiddenRuleIds.has(event.ruleId) && !kindHidden(event.payload?.kind),
+  );
   const menuEmpty = visibleRules.length === 0;
   const enableScroll = recentEvents.length > 30;
 
