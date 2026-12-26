@@ -42,6 +42,8 @@ const DEVICE_FRAME_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*DV(?<seq>\d+)\|(?<rows>.
 
 const ANOMALY_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*ANOMALY-(?<kind>NEW|RETURN|RSSI):\s*(?<type>\w+)\s+(?<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})(?:\s+RSSI:(?<rssi>-?\d+)(?:dBm)?)?(?:\s+Old:(?<old>-?\d+)(?:dBm)?\s+New:(?<new>-?\d+)(?:dBm)?\s+Delta:(?<delta>-?\d+)(?:dBm)?)?(?:\s+Name:(?<name>.+))?/i;
+const ANOMALY_TRILAT_REGEX =
+  /^(?<id>[A-Za-z0-9_.:-]+):\s*ANOMALY-TRILAT:\s*(?<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})\s+(?<secs>\d+)s/i;
 const BASELINE_ANOMALY_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*ANOMALY:\s*(?<type>WiFi|BLE)\s+(?<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})(?:\s+RSSI:(?<rssi>-?\d+))?(?:\s+(?<rest>.+))?$/i;
 
@@ -52,6 +54,8 @@ const ATTACK_SHORT_REGEX =
 
 const RANDOM_IDENTITY_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*IDENTITY:(?<tag>T-[A-Za-z0-9]+)\s+(?<band>[WB])\s+MACs:(?<macs>\d+)\s+Conf:(?<conf>\d+(?:\.\d+)?)\s+Sess:(?<sess>\d+)\s+Anchor:(?<anchor>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})/i;
+const IDENTITY_MERGED_REGEX =
+  /^(?<id>[A-Za-z0-9_.:-]+):\s*IDENTITY_MERGED:(?<tag>T-[A-Za-z0-9]+)\s+INTO:(?<into>T-[A-Za-z0-9]+)/i;
 const RANDOM_DONE_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*RANDOMIZATION_DONE:\s*Identities=(?<ids>\d+)\s+Sessions=(?<sess>\d+)\s+TX=(?<tx>\d+)(?:\s+PEND=(?<pend>\d+))?/i;
 
@@ -126,7 +130,7 @@ const BATTERY_SAVER_EVENT_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*BATTERY_SAVER:\s*(?<state>ENABLED|DISABLED)(?:\s+Interval:(?<interval>\d+)min)?/i;
 const VIBSCAN_ACK_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*VIBSCAN_ACK:(?<status>[A-Z_]+)(?<rest>.*)$/i;
 const RESULT_REPLY_REGEX =
-  /^(?<id>[A-Za-z0-9_.:-]+):\s*(?<kind>VIBSCAN_STATUS|ATTACKER_TRILAT_STATUS|DETECT_COUNTS|DETECT_JSON_LEN|SCHED_LIST):\s*(?<body>.*)$/i;
+  /^(?<id>[A-Za-z0-9_.:-]+):\s*(?<kind>VIBSCAN_STATUS|ATTACKER_TRILAT_STATUS|BASELINE_TRILAT_STATUS|DETECT_COUNTS|DETECT_JSON_LEN|SCHED_LIST):\s*(?<body>.*)$/i;
 const SELF_RADIO_ACK_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*SELF_RADIO_ACK:(?<value>\S+)\s*$/i;
 const GENERIC_ACK_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*(?<kind>[A-Z][A-Z0-9_]*_ACK):(?<status>[^\s:]*)(?<rest>.*)$/i;
@@ -600,6 +604,24 @@ export class MeshtasticRewriteParser implements SerialProtocolParser {
     nodeId: string | undefined,
     raw: string,
   ): SerialParseResult[] | null {
+    const hunt = ANOMALY_TRILAT_REGEX.exec(payload);
+    if (hunt?.groups) {
+      return [
+        {
+          kind: 'alert',
+          level: 'NOTICE',
+          category: 'anomaly',
+          nodeId: nodeId ?? hunt.groups.id,
+          message: payload,
+          data: {
+            kind: 'TRILAT',
+            mac: hunt.groups.mac.toUpperCase(),
+            seconds: Number(hunt.groups.secs),
+          },
+          raw,
+        },
+      ];
+    }
     const m = ANOMALY_REGEX.exec(payload);
     if (m?.groups) {
       return [
@@ -1142,6 +1164,23 @@ export class MeshtasticRewriteParser implements SerialProtocolParser {
     nodeId: string | undefined,
     raw: string,
   ): SerialParseResult[] | null {
+    const merged = IDENTITY_MERGED_REGEX.exec(payload);
+    if (merged?.groups) {
+      const source = nodeId ?? merged.groups.id;
+      const tag = merged.groups.tag.toUpperCase();
+      const into = merged.groups.into.toUpperCase();
+      return [
+        {
+          kind: 'alert',
+          level: 'NOTICE',
+          category: 'randomization',
+          nodeId: source,
+          message: `${source}: ${tag} is the same device as ${into}`,
+          data: { event: 'merged', tag, into },
+          raw,
+        },
+      ];
+    }
     const id = RANDOM_IDENTITY_REGEX.exec(payload);
     if (id?.groups) {
       return [
@@ -1516,6 +1555,13 @@ export class MeshtasticRewriteParser implements SerialProtocolParser {
           },
           raw,
         },
+        {
+          kind: 'command-result',
+          nodeId: nodeId ?? vibStatus.groups.id,
+          command: 'VIBRATION_STATUS',
+          payload,
+          raw,
+        },
       ];
     }
     return null;
@@ -1593,6 +1639,13 @@ export class MeshtasticRewriteParser implements SerialProtocolParser {
             anomalies: Number(baseline.groups.anom),
             phase: baseline.groups.phase,
           },
+          raw,
+        },
+        {
+          kind: 'command-result',
+          nodeId: nodeId ?? baseline.groups.id,
+          command: 'BASELINE_STATUS',
+          payload,
           raw,
         },
       ];
@@ -2150,6 +2203,17 @@ export class MeshtasticRewriteParser implements SerialProtocolParser {
           raw,
           data: { stage: 'results-end' },
         },
+        ...(id
+          ? [
+              {
+                kind: 'command-result' as const,
+                nodeId: id,
+                command: 'TRIANGULATE_RESULTS',
+                payload,
+                raw,
+              },
+            ]
+          : []),
       ];
     }
     if (TRI_RESULTS_NO_DATA_REGEX.test(payload)) {
@@ -2163,6 +2227,17 @@ export class MeshtasticRewriteParser implements SerialProtocolParser {
           raw,
           data: { stage: 'no-data' },
         },
+        ...(id
+          ? [
+              {
+                kind: 'command-result' as const,
+                nodeId: id,
+                command: 'TRIANGULATE_RESULTS',
+                payload,
+                raw,
+              },
+            ]
+          : []),
       ];
     }
     const final = TRI_FINAL_REGEX.exec(payload);

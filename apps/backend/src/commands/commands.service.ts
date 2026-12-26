@@ -4,6 +4,7 @@ import { CommandLog, CommandStatus, Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { Observable, Subject } from 'rxjs';
 
+import { finalStatus, resolveAck } from './ack-map';
 import { buildCommandPayload } from './command-builder';
 import { PrismaService } from '../prisma/prisma.service';
 import { SerialService } from '../serial/serial.service';
@@ -17,68 +18,6 @@ const SENTINEL_ACK_TYPES = new Set([
   'SENTINEL_MODE_ACK',
   'SENTINEL_BOOT_ACK',
 ]);
-
-const ACK_TO_COMMAND: Record<string, string | string[]> = {
-  SCAN_ACK: 'SCAN_START',
-  DEVICE_SCAN_ACK: 'DEVICE_SCAN_START',
-  DRONE_ACK: 'DRONE_START',
-  DEAUTH_ACK: 'DEAUTH_START',
-  RANDOMIZATION_ACK: 'RANDOMIZATION_START',
-  PCAP_ACK: 'PCAP_START',
-  PCAP_STOP_ACK: 'PCAP_STOP',
-  PCAP_LIMITS_ACK: 'PCAP_LIMITS',
-  BASELINE_ACK: 'BASELINE_START',
-  TRIANGULATE_ACK: 'TRIANGULATE_START',
-  TRIANGULATE_STOP_ACK: 'TRIANGULATE_STOP',
-  ERASE_ACK: ['ERASE_FORCE', 'ERASE_CANCEL'],
-  ERASE_CANCEL_ACK: 'ERASE_CANCEL',
-  ERASE_TOKEN: 'ERASE_REQUEST',
-  CHANNELS_ACK: 'CONFIG_CHANNELS',
-  TARGETS_ACK: 'CONFIG_TARGETS',
-  AUTOERASE_ACK: 'AUTOERASE_ENABLE',
-  AUTOERASE_STATUS_ACK: 'AUTOERASE_STATUS',
-  SENTINEL_ON_ACK: 'SENTINEL_ON',
-  SENTINEL_OFF_ACK: 'SENTINEL_OFF',
-  SENTINEL_MODE_ACK: 'SENTINEL_MODE',
-  SENTINEL_BOOT_ACK: 'SENTINEL_BOOT',
-  GROUP_ACK: 'GROUP',
-  DETECT_CFG_ACK: 'DETECT_CFG',
-  INCIDENTS_CLEAR_ACK: 'INCIDENTS_CLEAR',
-  DEDUP_CLEAR_ACK: 'MESH_DEDUP_CLEAR',
-  FACTORY_RESET_ACK: 'FACTORY_RESET',
-  CSI_ACK: 'CSI_MOTION_START',
-  CSI_CFG_ACK: 'CSI_CFG',
-  CSI_RECAL_ACK: 'CSI_RECAL',
-  CSI_EXCLUDE_ACK: 'CSI_EXCLUDE',
-  DEDUP_TTL_ACK: 'CONFIG_DEDUP_TTL',
-  SESSION_DEDUP_ACK: 'CONFIG_SESSION_DEDUP',
-  NODE_ID_ACK: 'CONFIG_NODEID',
-  RSSI_ACK: 'CONFIG_RSSI',
-  ERASE_PSK_ACK: 'CONFIG_ERASE_PSK',
-  BLE_CLASSIFY_ACK: 'BLE_CLASSIFY',
-  BLE_LONGRANGE_ACK: 'BLE_LONGRANGE',
-  BASELINE_WATCH_ACK: 'BASELINE_WATCH',
-  CAMPAIGN_START_ACK: 'CAMPAIGN_START',
-  CAMPAIGN_STOP_ACK: 'CAMPAIGN_STOP',
-  PCAP_AUTO_ACK: 'PCAP_AUTO',
-  SD_REPAIR_ACK: 'SD_REPAIR',
-  SCHED_ADD_ACK: 'SCHED_ADD',
-  SCHED_DEL_ACK: 'SCHED_DEL',
-  VIBSCAN_ACK: 'VIBSCAN_SET',
-  ATTACKER_TRILAT_ACK: 'ATTACKER_TRILAT',
-  MESH_TX_CANCEL_ACK: 'MESH_TX_CANCEL',
-  BAND_ACK: 'CONFIG_BAND',
-  DEVICE_DB_CLEAR_ACK: 'DEVICE_DB_CLEAR',
-  CALIBRATE_ACK: 'CALIBRATE',
-  CALIBRATE_RESET_ACK: 'CALIBRATE_RESET',
-  PROBE_DB_CLEAR_ACK: 'PROBE_DB_CLEAR',
-  BASELINE_RESET_ACK: 'BASELINE_RESET',
-  RANDOMIZATION_RESET_ACK: 'RANDOMIZATION_RESET',
-  DETECT_CLEAR_ACK: 'DETECT_CLEAR',
-  RADIO_KNOWN_ACK: ['RADIO_KNOWN_ADD', 'RADIO_KNOWN_DEL', 'RADIO_KNOWN_CLEAR'],
-  SELF_RADIO_SET_ACK: 'SELF_RADIO_SET',
-  SELF_RADIO_CLEAR_ACK: 'SELF_RADIO_CLEAR',
-};
 
 export interface CommandState {
   id: string;
@@ -221,13 +160,7 @@ export class CommandsService {
         userId,
       });
 
-      const updated = await this.prisma.commandLog.update({
-        where: { id: commandId },
-        data: {
-          status: 'SENT',
-          startedAt: new Date(),
-        },
-      });
+      const updated = await this.markSent(commandId);
 
       this.emitUpdate(updated);
       return this.mapCommand(updated);
@@ -246,6 +179,15 @@ export class CommandsService {
     }
   }
 
+  private async markSent(id: string): Promise<CommandLog> {
+    const startedAt = new Date();
+    await this.prisma.commandLog.updateMany({
+      where: { id, status: 'PENDING' },
+      data: { status: 'SENT' },
+    });
+    return this.prisma.commandLog.update({ where: { id }, data: { startedAt } });
+  }
+
   async findById(id: string): Promise<CommandState> {
     const command = await this.prisma.commandLog.findUnique({ where: { id } });
     if (!command) {
@@ -255,7 +197,7 @@ export class CommandsService {
   }
 
   async handleAck(ack: SerialCommandAck): Promise<void> {
-    const commandName = this.mapAckTypeToCommand(ack.ackType);
+    const commandName = resolveAck(ack.ackType, ack.status);
     if (!commandName) {
       return;
     }
@@ -269,7 +211,8 @@ export class CommandsService {
       ? /^FAIL/i.test(ack.status)
         ? 'ERROR'
         : 'OK'
-      : this.deriveStatusFromAck(ack.status, command.status);
+      : (finalStatus(ack.ackType, ack.status, command.target) ??
+        (command.status === 'PENDING' ? 'SENT' : command.status));
     const finishedAt =
       status === 'OK' || status === 'ERROR' ? new Date() : (command.finishedAt ?? undefined);
 
@@ -450,13 +393,7 @@ export class CommandsService {
         userId: resolvedUserId ?? undefined,
       });
 
-      const updated = await this.prisma.commandLog.update({
-        where: { id: request.id },
-        data: {
-          status: 'SENT',
-          startedAt: new Date(),
-        },
-      });
+      const updated = await this.markSent(request.id);
 
       this.emitUpdate(updated);
       return this.mapCommand(updated);
@@ -548,10 +485,6 @@ export class CommandsService {
     };
   }
 
-  private mapAckTypeToCommand(ackType: string): string | string[] | undefined {
-    return ACK_TO_COMMAND[ackType];
-  }
-
   private async findLatestMatchingCommand(
     names: string | string[],
     nodeId?: string,
@@ -578,39 +511,6 @@ export class CommandsService {
         createdAt: 'desc',
       },
     });
-  }
-
-  private deriveStatusFromAck(ackStatus: string, current: CommandStatus): CommandStatus {
-    const normalized = ackStatus.toUpperCase();
-    if (['COMPLETE', 'STOPPED', 'OK', 'FINISHED'].includes(normalized)) {
-      return 'OK';
-    }
-    if (
-      [
-        'ERROR',
-        'FAILED',
-        'TIMEOUT',
-        'DENIED',
-        'DENIED_NO_PSK',
-        'SET_KEY_FIRST',
-        'BAD_TIER',
-        'BAD_FORMAT',
-        'INVALID',
-        'RATE_LIMITED',
-        'ERR',
-        'NOT_FOUND',
-      ].includes(normalized)
-    ) {
-      return 'ERROR';
-    }
-    if (
-      ['START', 'STOP', 'DELETED', 'CLEARED', 'RESET', 'REPAIRED', 'WATCHING', 'CANCELED'].includes(
-        normalized,
-      )
-    ) {
-      return 'OK';
-    }
-    return current === 'PENDING' ? 'SENT' : current;
   }
 
   private normalizeStatus(status: string): CommandStatus {
