@@ -182,6 +182,28 @@ async function main(): Promise<void> {
     assert.equal(opened, 0);
   });
 
+  await check('two quick answers to one kind of command both count', () => {
+    const ingest = Object.create(SerialIngestService.prototype) as {
+      duplicateKeys: Map<string, number>;
+      shouldFilterDuplicate(event: unknown, site: string): boolean;
+    };
+    ingest.duplicateKeys = new Map();
+    const dropped = (raw: string) =>
+      ingest.shouldFilterDuplicate(
+        {
+          kind: 'command-ack',
+          nodeId: 'AH01',
+          ackType: 'BASELINE_TRILAT_ACK',
+          status: 'OK',
+          raw,
+        },
+        'site',
+      );
+    assert.equal(dropped('AH01: BASELINE_TRILAT_ACK:ON:60'), false);
+    assert.equal(dropped('AH01: BASELINE_TRILAT_ACK:OFF'), false);
+    assert.equal(dropped('c5ah: AH01: BASELINE_TRILAT_ACK:OFF'), true);
+  });
+
   await check('a detection reaches the screen while the database is down', async () => {
     const shown: string[] = [];
     const quiet = async () => undefined;

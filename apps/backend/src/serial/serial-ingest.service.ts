@@ -1049,7 +1049,13 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
           event.ssid ?? '',
         ].join(':');
       case 'command-ack':
-        return ['ack', event.nodeId ?? 'unknown', event.ackType, event.status].join(':');
+        return [
+          'ack',
+          event.nodeId ?? 'unknown',
+          event.ackType,
+          event.status,
+          /[A-Z][A-Z0-9_]*_(?:ACK|DONE)\b.*$/.exec(event.raw ?? '')?.[0] ?? '',
+        ].join(':');
       case 'command-result':
         return ['result', event.nodeId ?? 'unknown', event.command, event.payload].join(':');
       case 'raw':
