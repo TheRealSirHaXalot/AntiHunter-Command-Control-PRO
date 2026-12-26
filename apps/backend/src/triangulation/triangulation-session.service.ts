@@ -6,6 +6,7 @@ interface TriangulationSession {
   startTime: Date;
   durationSeconds: number;
   commandId: string;
+  timer?: NodeJS.Timeout;
 }
 
 @Injectable()
@@ -23,13 +24,14 @@ export class TriangulationSessionService {
       commandId,
     };
 
+    clearTimeout(this.sessions.get(key)?.timer);
     this.sessions.set(key, session);
 
     this.logger.log(
       `Started triangulation session for ${mac} in site ${siteId} (duration: ${durationSeconds}s)`,
     );
 
-    setTimeout(() => {
+    session.timer = setTimeout(() => {
       this.stopSession(mac, siteId);
     }, durationSeconds * 1000);
   }
@@ -39,6 +41,7 @@ export class TriangulationSessionService {
     const session = this.sessions.get(key);
 
     if (session) {
+      clearTimeout(session.timer);
       this.sessions.delete(key);
       this.logger.log(`Stopped triangulation session for ${mac} in site ${siteId}`);
     }
