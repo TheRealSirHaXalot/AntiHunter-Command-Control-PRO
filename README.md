@@ -566,7 +566,7 @@ Install system dependencies, clone, set up PostgreSQL, then [configure](#configu
 
 - **Node.js** 20 or newer (ships with Corepack for pnpm)
 
-- **pnpm** 12.4.2 (`corepack enable` installs it)
+- **pnpm** 12.30.1 (`corepack enable` installs it)
 
 - **PostgreSQL** 14+ (local or managed)
 
