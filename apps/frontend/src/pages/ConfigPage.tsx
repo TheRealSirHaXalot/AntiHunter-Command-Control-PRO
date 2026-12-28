@@ -31,6 +31,7 @@ import type {
   StartFaaSyncResponse,
 } from '../api/types';
 import { DatabaseStatsCard } from '../components/DatabaseStatsCard';
+import { InfoPop } from '../components/info-pop';
 import { RadioCard } from '../components/RadioCard';
 import { StatusBroadcastCard } from '../components/StatusBroadcastCard';
 import { applyAlertOverrides, extractAlertColors } from '../constants/alert-colors';
@@ -241,6 +242,19 @@ const DEFAULT_ALARM_CONFIG: AlarmConfig = {
   dndEnd: null,
   backgroundAllowed: false,
 };
+
+const ALARM_LEVELS_BEFORE_MUTE_KEY = 'ahcc:alarmLevelsBeforeMute';
+
+function readAlarmLevelsBeforeMute(): Partial<AlarmConfig> {
+  try {
+    const saved: unknown = JSON.parse(
+      window.localStorage.getItem(ALARM_LEVELS_BEFORE_MUTE_KEY) ?? '{}',
+    );
+    return saved && typeof saved === 'object' ? (saved as Partial<AlarmConfig>) : {};
+  } catch {
+    return {};
+  }
+}
 
 interface FirewallFormState {
   enabled: boolean;
@@ -593,8 +607,7 @@ export function ConfigPage() {
     'volumeDroneGeofence',
     'volumeDroneTelemetry',
   ];
-  const [muteAllAlarms, setMuteAllAlarms] = useState(false);
-  const savedVolumesRef = useRef<Partial<AlarmConfig>>({});
+  const muteAllAlarms = volumeKeys.every((key) => localAlarm[key] === 0);
 
   const appSettings = appSettingsState ?? appSettingsQuery.data ?? null;
   const serialConfig = serialConfigState ?? serialConfigQuery.data ?? null;
@@ -708,12 +721,23 @@ export function ConfigPage() {
 
   const alarmDebounceTimerRef = useRef<number | null>(null);
   const isAlarmInitializedRef = useRef(false);
+  const pendingAlarmRef = useRef<AlarmConfig | null>(null);
+  const updateAlarmConfigRef = useRef(updateAlarmConfig);
+  updateAlarmConfigRef.current = updateAlarmConfig;
+
+  useEffect(
+    () => () => {
+      if (pendingAlarmRef.current) {
+        updateAlarmConfigRef.current(pendingAlarmRef.current);
+      }
+    },
+    [],
+  );
 
   // Initialize localAlarm from server data
   useEffect(() => {
     if (alarmSettings?.config) {
       setLocalAlarm(alarmSettings.config);
-      isAlarmInitializedRef.current = true;
     }
   }, [alarmSettings?.config]);
 
@@ -727,28 +751,36 @@ export function ConfigPage() {
   const handleToggleMuteAll = () => {
     if (!localAlarm) return;
     if (!muteAllAlarms) {
-      const snapshot: Partial<AlarmConfig> = { ...localAlarm };
-      savedVolumesRef.current = snapshot;
+      const levels = volumeKeys.reduce(
+        (acc, key) => ({ ...acc, [key]: localAlarm[key] }),
+        {} as Partial<AlarmConfig>,
+      );
+      window.localStorage.setItem(ALARM_LEVELS_BEFORE_MUTE_KEY, JSON.stringify(levels));
       const muted = volumeKeys.reduce(
         (acc, key) => ({ ...acc, [key]: 0 }),
         {} as Partial<AlarmConfig>,
       );
       setVolumes(muted);
-      setMuteAllAlarms(true);
     } else {
+      const saved = readAlarmLevelsBeforeMute();
+      window.localStorage.removeItem(ALARM_LEVELS_BEFORE_MUTE_KEY);
       const restored = volumeKeys.reduce((acc, key) => {
-        const value = savedVolumesRef.current[key] ?? DEFAULT_ALARM_CONFIG[key];
+        const value = typeof saved[key] === 'number' ? saved[key] : DEFAULT_ALARM_CONFIG[key];
         return { ...acc, [key]: value };
       }, {} as Partial<AlarmConfig>);
       setVolumes(restored);
-      setMuteAllAlarms(false);
     }
   };
 
   // Debounce alarm config updates to prevent race conditions when sliding
   useEffect(() => {
     // Skip if not initialized yet
-    if (!isAlarmInitializedRef.current || !alarmSettings?.config) {
+    if (!alarmSettings?.config) {
+      return;
+    }
+    if (!isAlarmInitializedRef.current) {
+      isAlarmInitializedRef.current =
+        JSON.stringify(localAlarm) === JSON.stringify(alarmSettings.config);
       return;
     }
 
@@ -759,14 +791,17 @@ export function ConfigPage() {
 
     // Don't send updates if nothing changed
     if (JSON.stringify(localAlarm) === JSON.stringify(alarmSettings.config)) {
+      pendingAlarmRef.current = null;
       return;
     }
 
     console.log('Alarm config changed, scheduling update in 500ms...');
+    pendingAlarmRef.current = localAlarm;
 
     // Set a new timer to update after 500ms of no changes
     alarmDebounceTimerRef.current = window.setTimeout(() => {
       console.log('Sending alarm config update:', localAlarm);
+      pendingAlarmRef.current = null;
       updateAlarmConfig(localAlarm);
       alarmDebounceTimerRef.current = null;
     }, 500);
@@ -1454,6 +1489,18 @@ export function ConfigPage() {
       }
       const message =
         error instanceof Error ? error.message : 'Unable to connect to serial device.';
+      setConfigNotice({ type: 'error', text: message });
+    },
+  });
+
+  const nodeChoiceMutation = useMutation({
+    mutationFn: (body: { node: string; use: 'node' | 'radio' }) =>
+      apiClient.post<SerialState>('/serial/node-choice', body),
+    onSuccess: (state) => {
+      queryClient.setQueryData(['serialState'], state);
+    },
+    onError: (error) => {
+      const message = error instanceof Error ? error.message : 'Unable to save the node choice.';
       setConfigNotice({ type: 'error', text: message });
     },
   });
@@ -3104,19 +3151,87 @@ export function ConfigPage() {
 
           <section className={cardClass('serial')}>
             <header>
-              <h2>Serial Connection</h2>
-              <p>Review connection defaults and rate limits.</p>
-              {runtimeSiteLabel ? (
-                <p className="config-hint">
-                  Settings in this section apply to runtime site <strong>{runtimeSiteLabel}</strong>
-                  .
-                </p>
-              ) : null}
+              <div className="config-card__title">
+                <h2>Serial Connection</h2>
+                <InfoPop label="About serial connection">
+                  <dl>
+                    {runtimeSiteLabel ? (
+                      <>
+                        <dt>Site</dt>
+                        <dd>Applies to runtime site {runtimeSiteLabel}.</dd>
+                      </>
+                    ) : null}
+                    <dt>Auto-connect</dt>
+                    <dd>Reconnects on its own using these settings.</dd>
+                    <dt>Device Path</dt>
+                    <dd>COM port on Windows, /dev/tty* on Linux.</dd>
+                    <dt>Baud Rate</dt>
+                    <dd>Must match the device. 115200 for Meshtastic.</dd>
+                    <dt>Send Mode</dt>
+                    <dd>
+                      Protobuf: Meshtastic radio. MeshCore: MeshCore companion. Plain: AntiHunter
+                      node on USB.
+                    </dd>
+                    <dt>Node on USB</dt>
+                    <dd>Use as node sends commands for other nodes through it with FLEET_SEND.</dd>
+                    <dt>Data Bits / Parity / Stop Bits</dt>
+                    <dd>Leave at 8 / None / 1 unless the hardware needs otherwise.</dd>
+                    <dt>Delimiter</dt>
+                    <dd>Line ending. Blank detects it.</dd>
+                    <dt>Reconnect</dt>
+                    <dd>Base is the first retry delay; Max caps the backoff.</dd>
+                  </dl>
+                </InfoPop>
+              </div>
               {serialState?.attachedNode ? (
-                <p className="config-hint">
-                  Plugged into node <strong>{serialState.attachedNode}</strong> over USB. Commands
-                  for other nodes go out through it with FLEET_SEND.
-                </p>
+                <div className="config-card__status">
+                  Node <strong>{serialState.attachedNode}</strong> on USB
+                </div>
+              ) : null}
+              {serialState?.detectedNode ? (
+                <div className="config-card__status">
+                  {serialState.attachedNode ? null : (
+                    <span>
+                      Node <strong>{serialState.detectedNode}</strong> on USB
+                      {serialState.detectedNodeUse === 'radio' ? ', used as radio' : ''}
+                    </span>
+                  )}
+                  <div className="controls-row">
+                    {serialState.attachedNode ? null : (
+                      <button
+                        type="button"
+                        className="control-chip"
+                        disabled={nodeChoiceMutation.isPending}
+                        onClick={() =>
+                          nodeChoiceMutation.mutate({
+                            node: serialState.detectedNode as string,
+                            use: 'node',
+                          })
+                        }
+                      >
+                        Use as node
+                      </button>
+                    )}
+                    {serialState.detectedNodeUse === 'radio' ? null : (
+                      <button
+                        type="button"
+                        className="control-chip"
+                        disabled={nodeChoiceMutation.isPending}
+                        onClick={() =>
+                          nodeChoiceMutation.mutate({
+                            node: serialState.detectedNode as string,
+                            use: 'radio',
+                          })
+                        }
+                      >
+                        Use as radio
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : null}
+              {!serialState?.detectedNode && serialState?.attachedNodeOldFirmware ? (
+                <div className="config-card__status">Node firmware too old to relay</div>
               ) : null}
             </header>
             <div className="config-card__body">
@@ -3154,9 +3269,6 @@ export function ConfigPage() {
                 />
                 Enable serial auto-connect
               </label>
-              <span className="config-hint">
-                When enabled, the ingest service reconnects automatically using the settings below.
-              </span>
               <div className="serial-actions">
                 <button
                   type="button"
@@ -3199,14 +3311,7 @@ export function ConfigPage() {
                     }
                   />
                 </div>
-                {serialPortsError ? (
-                  <span className="form-error">{serialPortsError}</span>
-                ) : (
-                  <span className="config-hint">
-                    Path to the radio / serial bridge. On Windows use COM ports, on Linux use
-                    /dev/tty*.
-                  </span>
-                )}
+                {serialPortsError ? <span className="form-error">{serialPortsError}</span> : null}
               </div>
               <div className="config-row">
                 <span className="config-label">Baud Rate</span>
@@ -3225,9 +3330,6 @@ export function ConfigPage() {
                     updateSerialSetting({ baud: value });
                   }}
                 />
-                <span className="config-hint">
-                  Must match the firmware setting on the connected device (115200 for Meshtastic).
-                </span>
               </div>
               <div className="config-row">
                 <span className="config-label">Send Mode</span>
@@ -3239,10 +3341,6 @@ export function ConfigPage() {
                   <option value="plain">Plain text line</option>
                   <option value="meshcore">MeshCore companion</option>
                 </select>
-                <span className="config-hint">
-                  Protobuf for a Meshtastic radio on USB. MeshCore for a MeshCore companion radio on
-                  USB. Plain for an AntiHunter node wired directly.
-                </span>
               </div>
               <div className="config-row">
                 <span className="config-label">Hop Limit</span>
@@ -3300,9 +3398,6 @@ export function ConfigPage() {
                     updateSerialSetting({ dataBits: value });
                   }}
                 />
-                <span className="config-hint">
-                  Most serial radios use 8 data bits. Adjust only for specialized hardware.
-                </span>
               </div>
               <div className="config-row">
                 <span className="config-label">Parity</span>
@@ -3316,9 +3411,6 @@ export function ConfigPage() {
                     </option>
                   ))}
                 </select>
-                <span className="config-hint">
-                  Leave as None unless the device requires parity bits for error checking.
-                </span>
               </div>
               <div className="config-row">
                 <span className="config-label">Stop Bits</span>
@@ -3334,9 +3426,6 @@ export function ConfigPage() {
                     </option>
                   ))}
                 </select>
-                <span className="config-hint">
-                  Typically 1; some equipment expects 2 stop bits on slower links.
-                </span>
               </div>
               <div className="config-row">
                 <span className="config-label">Delimiter</span>
@@ -3348,9 +3437,6 @@ export function ConfigPage() {
                   }
                   title="Use 'auto' to try CRLF and LF automatically. Common values: \n, \r\n."
                 />
-                <span className="config-hint">
-                  Line ending used to split incoming frames. Leave blank for automatic detection.
-                </span>
               </div>
               <div className="config-row">
                 <span className="config-label">Reconnect Base (ms)</span>
@@ -3368,9 +3454,6 @@ export function ConfigPage() {
                     updateSerialSetting({ reconnectBaseMs: value });
                   }}
                 />
-                <span className="config-hint">
-                  Initial backoff delay before retrying a disconnected serial link.
-                </span>
               </div>
               <div className="config-row">
                 <span className="config-label">Reconnect Max (ms)</span>
@@ -3388,9 +3471,6 @@ export function ConfigPage() {
                     updateSerialSetting({ reconnectMaxMs: value });
                   }}
                 />
-                <span className="config-hint">
-                  Upper bound for exponential backoff between reconnection attempts.
-                </span>
               </div>
               <div className="config-row">
                 <span className="config-label">Reconnect Jitter</span>

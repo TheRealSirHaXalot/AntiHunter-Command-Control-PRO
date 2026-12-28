@@ -35,7 +35,7 @@ const DRONE_NOFIX_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*DRONE:\s+(?<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})\s+ID:(?<droneId>[A-Za-z0-9_-]+)\s+R(?<rssi>-?\d+)(?:\s+ALT:(?<alt>-?\d+(?:\.\d+)?))?(?:\s+SPD:(?<spd>-?\d+(?:\.\d+)?))?/i;
 const DRONE_LOST_REGEX =
   /^(?<id>[A-Za-z0-9_.:-]+):\s*DRONE_LOST:\s*(?<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})(?:\s+ID:(?<droneId>\S+))?(?:\s+AGE:(?<age>\d+))?/i;
-const DEVICE_ROW_REGEX =
+export const DEVICE_ROW_REGEX =
   /^(?:DEVICE:)?(?<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}|[0-9A-Fa-f]{12})\s+(?<band>[A-Za-z])\s+(?<rssi>-?\d+)(?:\s+C(?<channel>\d+))?(?:\s+N:(?<name>.+))?/i;
 const DEVICE_ROW_NODE_TTL_MS = 5000;
 const DEVICE_FRAME_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*DV(?<seq>\d+)\|(?<rows>.+)$/;
@@ -89,8 +89,9 @@ const BASELINE_ACK_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*BASELINE_ACK:(?<status>[
 const TRI_RESULTS_START_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*TRIANGULATE_RESULTS_START/i;
 const TRI_RESULTS_END_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*TRIANGULATE_RESULTS_END/i;
 const TRI_RESULTS_NO_DATA_REGEX = /^(?<id>[A-Za-z0-9_.:-]+):\s*TRIANGULATE_RESULTS:NO_DATA/i;
-// Matches echoed @ALL TRIANGULATE_START commands to ignore them
-const TRI_START_ECHO_REGEX = /^(?:[A-Za-z0-9_.-]+:\s*)?@ALL\s+TRIANGULATE_START:/i;
+// Matches echoed @ALL TRIANGULATE_START and TRI_CYCLE_START commands to ignore them
+const TRI_START_ECHO_REGEX =
+  /^(?:[A-Za-z0-9_.-]+:\s*){0,2}@ALL\s+(?:TRIANGULATE_START|TRI_CYCLE_START):/i;
 // Matches broadcast TRIANGULATE_START messages (without @ prefix): ALL TRIANGULATE_START:MAC:duration:nodeId:rfEnv
 const TRI_START_BROADCAST_REGEX =
   /^ALL\s+TRIANGULATE_START:(?<mac>(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}):(?<duration>\d+):(?<originNode>[A-Za-z0-9_-]+):(?<rfEnv>[0-4])$/i;

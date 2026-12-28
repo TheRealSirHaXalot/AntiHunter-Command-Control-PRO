@@ -11,11 +11,11 @@
     "apps/frontend"
   ],
   "scripts": {
-    "dev": "node scripts/db-update-helper.mjs && node scripts/dev.mjs dev",
-    "dev:silent": "node scripts/db-update-helper.mjs && SILENT=true node scripts/dev.mjs dev:silent",
-    "AHCC": "node scripts/db-update-helper.mjs && node scripts/dev.mjs dev",
-    "AHCC:silent": "node scripts/db-update-helper.mjs && SILENT=true node scripts/dev.mjs dev:silent",
-    "AHCC:cluster": "powershell -NoLogo -NoProfile -Command \"pnpm update-db; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; $root = Get-Location; $jobs = @(); $jobs += Start-Job -ArgumentList $root { param($r) Set-Location $r; pnpm -C apps/backend dev:cluster }; $jobs += Start-Job -ArgumentList $root { param($r) Set-Location $r; pnpm -C apps/frontend dev }; $jobs | Receive-Job -Wait -AutoRemoveJob\"",
+    "dev": "node scripts/db-update-helper.mjs --if-changed && node scripts/dev.mjs dev",
+    "dev:silent": "node scripts/db-update-helper.mjs --if-changed && SILENT=true node scripts/dev.mjs dev:silent",
+    "AHCC": "node scripts/db-update-helper.mjs --if-changed && node scripts/dev.mjs dev",
+    "AHCC:silent": "node scripts/db-update-helper.mjs --if-changed && SILENT=true node scripts/dev.mjs dev:silent",
+    "AHCC:cluster": "powershell -NoLogo -NoProfile -Command \"node scripts/db-update-helper.mjs --if-changed; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; $root = Get-Location; $jobs = @(); $jobs += Start-Job -ArgumentList $root { param($r) Set-Location $r; pnpm -C apps/backend dev:cluster }; $jobs += Start-Job -ArgumentList $root { param($r) Set-Location $r; pnpm -C apps/frontend dev }; $jobs | Receive-Job -Wait -AutoRemoveJob\"",
     "build": "pnpm -r build",
     "lint": "pnpm -r lint",
     "test": "pnpm -r test",

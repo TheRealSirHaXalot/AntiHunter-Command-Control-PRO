@@ -11,7 +11,8 @@ export type SerialRpcAction =
   | 'getState'
   | 'queueCommand'
   | 'radioInfo'
-  | 'radioAction';
+  | 'radioAction'
+  | 'nodeChoice';
 
 export type SerializedSerialParseResult = Omit<
   SerialParseResult,

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 
 import {
+  isEspressifUsb,
   isNodeMeshLine,
+  isOldNodeFleetEcho,
   nodeFleetSendAllowed,
   parseFleetSendReply,
   parseNodeRoster,
@@ -19,6 +21,21 @@ function check(name: string, fn: () => void): void {
     console.log(`  FAIL ${name}: ${(err as Error).message}`);
   }
 }
+
+check('Espressif USB vendor id is recognized in every listing form', () => {
+  assert.equal(isEspressifUsb('303a'), true);
+  assert.equal(isEspressifUsb('303A'), true);
+  assert.equal(isEspressifUsb('0x303a'), true);
+  assert.equal(isEspressifUsb('10c4'), false);
+  assert.equal(isEspressifUsb(undefined), false);
+});
+
+check('old node firmware echoes FLEET as a USB command', () => {
+  assert.equal(isOldNodeFleetEcho('[USB CMD] FLEET'), true);
+  assert.equal(isOldNodeFleetEcho('[USB CMD] FLEET\r'), true);
+  assert.equal(isOldNodeFleetEcho('[USB CMD] STATUS'), false);
+  assert.equal(isOldNodeFleetEcho('{"node":"AH01","peers":[]}'), false);
+});
 
 check('roster line names the node and its peers', () => {
   const line =
@@ -46,6 +63,9 @@ check('only mesh lines pass in node mode', () => {
   assert.ok(isNodeMeshLine('[MESH TX] AH01: STATUS: Mode:WiFi'));
   assert.ok(!isNodeMeshLine('[FLEET] Sent: AH01: FLEET_CMD:AH01-1a2b:1:@AH02 STOP'));
   assert.ok(!isNodeMeshLine('[MESH] Processing message'));
+  assert.ok(isNodeMeshLine('BE8214AC9D87 W -20 C6 N:Antihunter'));
+  assert.ok(isNodeMeshLine('5E22DAF01BB2 W -85 C6'));
+  assert.ok(!isNodeMeshLine('[HEAP] int=162564 largest=65524'));
 });
 
 check('FLEET_SEND list matches the firmware', () => {

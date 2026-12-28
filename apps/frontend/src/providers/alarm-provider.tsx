@@ -31,6 +31,30 @@ const EXTRA_SOUND_KEYS: AlarmSoundKey[] = ['DRONE_GEOFENCE', 'DRONE_TELEMETRY'];
 const SOUND_KEYS: AlarmSoundKey[] = [...LEVELS, ...EXTRA_SOUND_KEYS];
 const DRONE_GEOFENCE_GAP_MS = 2000;
 const DRONE_TELEMETRY_GAP_MS = 1500;
+const ALARM_CONFIG_FIELDS: Record<keyof AlarmConfig, true> = {
+  audioPack: true,
+  volumeInfo: true,
+  volumeNotice: true,
+  volumeAlert: true,
+  volumeCritical: true,
+  volumeDroneGeofence: true,
+  volumeDroneTelemetry: true,
+  gapInfoMs: true,
+  gapNoticeMs: true,
+  gapAlertMs: true,
+  gapCriticalMs: true,
+  dndStart: true,
+  dndEnd: true,
+  backgroundAllowed: true,
+};
+
+function alarmConfigBody(config: AlarmConfig): AlarmConfig {
+  const body: Partial<Record<keyof AlarmConfig, unknown>> = {};
+  (Object.keys(ALARM_CONFIG_FIELDS) as Array<keyof AlarmConfig>).forEach((key) => {
+    body[key] = config[key];
+  });
+  return body as AlarmConfig;
+}
 
 const MEDIA_PROTOCOL_REGEX = /^https?:\/\//i;
 const BLOB_PROTOCOL_REGEX = /^blob:/i;
@@ -151,7 +175,7 @@ export function AlarmProvider({ children }: PropsWithChildren) {
     mutationFn: (body: AlarmConfig) => {
       // eslint-disable-next-line no-console
       console.log('Alarm mutation called with:', body);
-      return apiClient.put<AlarmSettingsResponse>('/alarms', body);
+      return apiClient.put<AlarmSettingsResponse>('/alarms', alarmConfigBody(body));
     },
     onMutate: async (_body: AlarmConfig) => {
       const previous = queryClient.getQueryData<AlarmSettingsResponse>(['alarms']);

@@ -1424,7 +1424,7 @@ export const MESH_COMMANDS: CommandDefinition[] = [
     name: 'CALIBRATE',
     group: 'Triangulation',
     description:
-      'Calibrate distance estimates against a reference device placed at a measured distance (30 second listen).',
+      'Optional. Tunes the RF preset from a fixed AP or beacon at a known distance. Node must be idle.',
     defaultTarget: '@AH01',
     parameters: [
       {
@@ -1437,13 +1437,16 @@ export const MESH_COMMANDS: CommandDefinition[] = [
       {
         key: 'meters',
         label: 'Distance (meters)',
-        type: 'text',
+        type: 'number',
         placeholder: '5',
         helper: '0.5 to 100.',
         required: true,
+        min: 0.5,
+        max: 100,
+        step: 0.5,
+        suffix: 'm',
       },
     ],
-    examples: [{ target: '@AH01', params: ['AA:BB:CC:DD:EE:FF', '5'] }],
   },
   {
     name: 'CALIBRATE_RESET',

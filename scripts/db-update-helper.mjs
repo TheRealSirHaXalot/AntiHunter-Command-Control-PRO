@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'child_process';
+import { createHash } from 'crypto';
 import {
   readdirSync,
   existsSync,
@@ -271,6 +272,7 @@ function handleDrift(statusOutput) {
 }
 
 const MISMATCH_ACTIONS = ['repair', 'backup-repair', 'ignore', 'abort'];
+let mismatchIgnored = false;
 
 async function withPrisma(fn) {
   const previousCwd = process.cwd();
@@ -345,6 +347,14 @@ function databaseUrl() {
     .split('\n')
     .find((entry) => entry.trim().startsWith('DATABASE_URL='));
   return line ? line.split('=').slice(1).join('=').trim().replace(/^["']|["']$/g, '') : null;
+}
+
+function databaseHost() {
+  try {
+    return new URL(databaseUrl() ?? '').host || 'the DATABASE_URL host';
+  } catch {
+    return 'the DATABASE_URL host';
+  }
 }
 
 function backupDatabase() {
@@ -460,6 +470,7 @@ async function verifySchemaMatches() {
     return false;
   }
   if (action === 'ignore') {
+    mismatchIgnored = true;
     console.warn('\nLeaving the database as is.');
     return true;
   }
@@ -478,9 +489,54 @@ async function verifySchemaMatches() {
   return true;
 }
 
-async function main() {
-  console.log('=== AntiHunter Command Center :: Database Updater ===\n');
+const stampPath = path.join(backendDir, 'node_modules', '.cache', 'ahcc-db-update');
 
+async function fingerprint() {
+  const backendRequire = createRequire(path.join(backendDir, 'package.json'));
+  const clientDir = path.dirname(backendRequire.resolve('@prisma/client/package.json'));
+  backendRequire.resolve('.prisma/client/index.js', { paths: [clientDir] });
+  const hash = createHash('sha256');
+  hash.update(readFileSync(path.join(backendDir, prismaSchemaPath)));
+  for (const name of migrations) {
+    const sqlPath = path.join(migrationDir, name, 'migration.sql');
+    hash.update(name);
+    if (existsSync(sqlPath)) hash.update(readFileSync(sqlPath));
+  }
+  hash.update(readFileSync(path.join(clientDir, 'package.json')));
+  hash.update(databaseUrl() ?? '');
+  const rows = await withPrisma((prisma) =>
+    prisma.$queryRawUnsafe(
+      'SELECT migration_name, checksum FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name',
+    ),
+  );
+  hash.update(JSON.stringify(rows));
+  return hash.digest('hex');
+}
+
+async function main() {
+  const ifChanged = process.argv.includes('--if-changed');
+  let before = null;
+  if (ifChanged) {
+    before = await fingerprint().catch(() => null);
+    if (before && existsSync(stampPath) && readFileSync(stampPath, 'utf8') === before) {
+      console.log('Database unchanged since last check, skipping updater');
+      return;
+    }
+  }
+
+  console.log('=== AntiHunter Command Center :: Database Updater ===\n');
+  await update();
+
+  if (ifChanged && !process.exitCode && !mismatchIgnored) {
+    const after = await fingerprint().catch(() => null);
+    if (after) {
+      mkdirSync(path.dirname(stampPath), { recursive: true });
+      writeFileSync(stampPath, after);
+    }
+  }
+}
+
+async function update() {
   try {
     await runPrisma(['generate'], { capture: true });
 
@@ -549,7 +605,14 @@ async function main() {
       }
     }
   } catch (error) {
-    console.error('\nDatabase update failed:', error.message);
+    if (error.code === 'ECONNREFUSED') {
+      console.error(
+        `\nDatabase update failed: PostgreSQL refused the connection at ${databaseHost()}. Start PostgreSQL, then run this again.`,
+      );
+      process.exitCode = 1;
+      return;
+    }
+    console.error('\nDatabase update failed:', error.message, error.code ? `(${error.code})` : '');
 
     if (error.stdout || error.stderr) {
       console.error('\nOutput:');

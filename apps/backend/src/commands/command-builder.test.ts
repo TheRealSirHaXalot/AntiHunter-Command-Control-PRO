@@ -351,6 +351,10 @@ test('CALIBRATE mac:meters', () => {
     line('@AH01', 'CALIBRATE', ['AA:BB:CC:DD:EE:FF:0.5']),
     '@AH01 CALIBRATE:AA:BB:CC:DD:EE:FF:0.5',
   );
+  assert.equal(
+    line('@AH01', 'CALIBRATE', ['aa', 'bb', 'cc', 'dd', 'ee', 'ff', '5']),
+    '@AH01 CALIBRATE:AA:BB:CC:DD:EE:FF:5',
+  );
   rejects('@AH01', 'CALIBRATE', ['AA:BB:CC:DD:EE:FF', '0.4']);
   rejects('@AH01', 'CALIBRATE', ['AA:BB:CC:DD:EE:FF', '101']);
   rejects('@AH01', 'CALIBRATE', ['AA:BB:CC', '5']);

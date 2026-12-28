@@ -2,9 +2,9 @@
   <img src="TopREADMElogo.png" alt="AntiHunter Command Center Logo" width="320" />
 </p>
 
-<h1 align="center">AntiHunter Command & Control Pro</h1>
+<h1 align="center">AntiHunter C2</h1>
 
-AntiHunter Command & Control PRO is the companion operations platform for the AntiHunter SIGINT mesh network. Flash your AntiHunter detection nodes with the AntiHunter builds, then connect them here to orchestrate the entire perimeter defense mission. The Command Center ingests every heartbeat, target hit, triangulation update, and vibration alert from the mesh, renders nodes and geofences on a live map, automates scan/baseline/triangulation workflows, and drives alarm cues, exports, and audit trails.
+AntiHunter C2 is the companion operations platform for the AntiHunter SIGINT mesh network. Flash your AntiHunter detection nodes with the AntiHunter builds, then connect them here to orchestrate the entire perimeter defense mission. The Command Center ingests every heartbeat, target hit, triangulation update, and vibration alert from the mesh, renders nodes and geofences on a live map, automates scan/baseline/triangulation workflows, and drives alarm cues, exports, and audit trails.
 
 > **Firmware note:** The companion firmware for mesh detection nodes lives in [lukeswitz/AntiHunter](https://github.com/lukeswitz/AntiHunter). Flash those builds to your field hardware before connecting them to this Command Center.
 
@@ -170,6 +170,7 @@ AntiHunter Command & Control PRO turns raw radio/mesh telemetry into actionable 
 - **Fleet security:** the **Fleet Security** page manages the mesh's cryptographic posture — the control-post radio identity and registered operator keys (X25519, shown as fingerprints; private keys never leave the radio or the operator), a per-node trust roster (each node's admin keys, managed flag, and policy drift, refreshed by a signed `get_config` over PKC), and staged channel-PSK rotation (stage a secondary channel, migrate each node atomically, then promote and retire) with a job queue and progress. Over-the-air changes to a node's admin keys or managed flag are refused, not sent: Meshtastic replaces the whole security config and regenerates the node keypair when a set omits the 32-byte private key, so those changes must be provisioned locally over USB. Rotation and admin actions require ADMIN; verify is ADMIN or OPERATOR; the feature runs only on the node holding the serial port.
 - **Radio controls:** Config → Serial Connection → **Radio** shows the attached Meshtastic radio (name, node number, battery, clock offset, mesh node count). Operators can refresh its settings, set its clock from the host, ask all nodes to announce themselves, and read battery. Admins can set GPS mode, a fixed position, screen timeout, and Bluetooth, and can reboot, shut down, wake (RTS reset pulse), or clear the radio's node list. Settings changes start from the radio's current configuration and change only the chosen field, so the rest of that settings section is kept.
 - **Serial send settings:** Config → Serial Connection sets Send Mode (`protobuf` or `plain`), mesh hop limit, and command channel. Settings are saved per install and applied on reconnect. Fleet-security admin always uses encrypted protobuf. See [Serial Hardware](#serial-hardware--meshtastic-sniffer) for which mode to pick.
+- **Device results:** the Command Center reads a node's scan results as plain `DEVICE:` lines or as compact `DV` frames, and asks the node again with `DEVICE_RESEND` for any `DV` frame that did not arrive.
 - **Command post status broadcast:** Config → Serial Connection → **Mesh Status Broadcast** sends `<short name>: STATUS: Mode:C2 Scan:IDLE Hits:<mesh nodes> Temp:<°C or ?>C Up:HH:MM:SS [GPS:lat,lon] [Batt:NN%]` to `@ALL` on a 1–60 minute timer, in the same shape as the firmware STATUS reply, so other command posts show this one as a node. Timer, GPS, and answering `@ALL STATUS` / `@<short name> STATUS` are each opt-in and default off. The STATUS parser accepts `Temp:?C` for hosts without a temperature sensor.
 - **Limitations & reflections:** this is an estimation tool. It does not account for multipath reflections, terrain shielding, buildings, or antenna tilt. Treat the purple overlay as a probable region, not a guaranteed fix—obstacles and RF noise will widen the true uncertainty.
 
@@ -235,7 +236,7 @@ Create and edit geofences, tune alarm behavior, and jump to polygons on the map.
 
 #### Nodes
 
-Audit node health, connectivity, and telemetry history with quick map focus actions.
+Audit node health, connectivity, and telemetry history with quick map focus actions. **Command** on a node's row opens the Console with that node as the target, and **Command All Nodes** opens it on `@ALL`.
 
 ![Nodes list with health indicators](images/NodesFilled.png)
 
@@ -962,6 +963,8 @@ Each installation has one local radio and one serial configuration (record id `s
 - Changing the env defaults later? Use the UI/API (or delete the lone `SerialConfig` row) to reapply them. `SITE_ID` labels events for federation and does not affect the serial configuration.
 - **Device Path** lists detected ports (`GET /serial/ports`). **Reset to Defaults** (`POST /serial/config/reset`) re-seeds the configuration from the current env.
 - **Send Mode**: `protobuf` for a Meshtastic radio on USB, `meshcore` for a MeshCore companion radio on USB, `plain` for a text-line device. See [Serial Hardware](#serial-hardware--meshtastic-sniffer).
+- **Node on USB**: when you plug in an AntiHunter node, the Serial card shows its ID with **Use as node** and **Use as radio**. The port works as a radio until you pick **Use as node**. A node on v1.0.4 or older firmware can't pass commands to other nodes, and the card says so.
+- **Node wired directly**: commands for that node go straight to it. Commands for other nodes or `@ALL` go out through the node as `FLEET_SEND`, and only `SCHED_ADD`, `SCHED_LIST`, `SCHED_DEL`, `DEVICE_SCAN_START`, `SCAN_START`, `STOP`, `STATUS`, `CAMPAIGN_START`, `CAMPAIGN_STOP`, `CAMPAIGN_STATUS`, `BLE_CLASSIFY`, `CALIBRATE` and `CALIBRATE_RESET` can go that way. The Command Center refuses any other command for another node and says which commands it can send. To send every command to every node, connect a Meshtastic radio instead.
 
 ### Two-Factor Authentication (optional)
 
@@ -1074,16 +1077,18 @@ Upgrading older deployments that already contain manually created tables can gen
 pnpm update-db
 ```
 
-The script provides options to:
+Runs on every `pnpm AHCC`, `pnpm dev`, setup/deploy script and Docker start. `pnpm AHCC` and `pnpm dev` skip it when the schema, migrations, Prisma client and the database's migration history are unchanged since its last clean run; `pnpm update-db` always runs it. It regenerates the Prisma client, applies migrations, baselines a database with no migration history, then checks the live schema against this version.
 
-1. Baseline (mark as applied) the initial migration `20251027205237_init` without changing data.
-2. Baseline any other migration once you've confirmed the schema change already exists.
-3. List all migrations in chronological order.
-4. Run `prisma migrate deploy` against the configured database.
-5. Run `prisma migrate reset --force --skip-seed` (drops the schema; only use when you intend to rebuild).
-6. Drop and recreate the entire `public` schema (hard reset). Follow with option 4 to reapply migrations.
+On a mismatch (e.g. the database was used with another branch) it shows the differences and SQL, then asks:
 
-Each action logs the exact `pnpm prisma ...` command executed so you can reproduce it manually later. Use this helper any time a production upgrade leaves the `_prisma_migrations` table out of sync with the actual schema.
+| Choice | Effect |
+| ------ | ------ |
+| Repair | Make the database match. Extra tables and columns are dropped with their data. |
+| Back up, then repair (default) | `pg_dump` to `apps/backend/backups/`, then repair. |
+| Leave as is | Continue; features needing the missing parts fail. |
+| Stop | Exit, no changes. |
+
+No terminal (Docker, CI, systemd): set `AHCC_DB_MISMATCH` to `repair`, `backup-repair`, `ignore` or `abort` (default).
 
 ## Running the Stack
 

@@ -1,5 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { MdStar, MdStarBorder } from 'react-icons/md';
 import { useSearchParams } from 'react-router-dom';
 
 import { apiClient } from '../api/client';
@@ -11,6 +12,7 @@ import {
   MESH_COMMANDS,
 } from '../data/mesh-commands';
 import { useAuthStore } from '../stores/auth-store';
+import { useCommandFavoritesStore } from '../stores/command-favorites-store';
 import { NodeSummary, useNodeStore } from '../stores/node-store';
 import { useTemplateStore, CommandTemplate } from '../stores/template-store';
 import { TerminalLevel, useTerminalStore } from '../stores/terminal-store';
@@ -166,10 +168,17 @@ function parseCommandText(
   return { target: normalizeTarget(target), name: name.toUpperCase(), params: paramSegments };
 }
 
+function isFractionalStep(param: CommandParameter): boolean {
+  return param.step !== undefined && !Number.isInteger(param.step);
+}
+
 function normalizeParamValue(param: CommandParameter, raw: string): string {
   switch (param.type) {
     case 'duration':
     case 'number': {
+      if (raw.trim() === '') {
+        return '';
+      }
       const numeric = Number(raw.trim());
       if (!Number.isFinite(numeric)) {
         return '';
@@ -281,6 +290,34 @@ export function CommandConsolePage() {
   );
   const [customError, setCustomError] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuFilter, setMenuFilter] = useState('');
+  const menuFilterRef = useRef<HTMLInputElement | null>(null);
+  const favorites = useCommandFavoritesStore((state) => state.favorites);
+  const toggleFavorite = useCommandFavoritesStore((state) => state.toggleFavorite);
+  const filteredCommands = useMemo(() => {
+    const favoriteSet = new Set(favorites);
+    const favoriteCommands = favorites
+      .map((name) => commandMap.get(name))
+      .filter((cmd): cmd is CommandDefinition => cmd !== undefined);
+    const grouped: Array<{ group: string; commands: CommandDefinition[] }> = [
+      { group: 'Favorites', commands: favoriteCommands },
+      ...groupedCommands.map(({ group, commands }) => ({
+        group: group as string,
+        commands: commands.filter((cmd) => !favoriteSet.has(cmd.name)),
+      })),
+    ];
+    const query = menuFilter.trim().toLowerCase();
+    return grouped
+      .map(({ group, commands }) => ({
+        group,
+        commands: query
+          ? commands.filter((cmd) =>
+              `${cmd.name} ${cmd.description} ${cmd.group}`.toLowerCase().includes(query),
+            )
+          : commands,
+      }))
+      .filter((entry) => entry.commands.length > 0);
+  }, [commandMap, favorites, groupedCommands, menuFilter]);
   const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
   const [newTemplateName, setNewTemplateName] = useState('');
   const [templateError, setTemplateError] = useState<string | null>(null);
@@ -354,8 +391,10 @@ export function CommandConsolePage() {
   useEffect(() => {
     if (!menuOpen) {
       setMenuPosition(null);
+      setMenuFilter('');
       return;
     }
+    menuFilterRef.current?.focus();
     updateMenuPosition();
     if (typeof window === 'undefined' || window.innerWidth > 768) {
       return;
@@ -474,6 +513,7 @@ export function CommandConsolePage() {
         'AUTOERASE_DISABLE',
         'FACTORY_RESET',
         'CONFIG_ERASE_PSK',
+        'CALIBRATE',
       ]),
     [],
   );
@@ -601,7 +641,9 @@ export function CommandConsolePage() {
       }
       if (value && (param.type === 'number' || param.type === 'duration')) {
         const parsed = Number(value);
-        if (!Number.isInteger(parsed)) {
+        if (!Number.isFinite(parsed)) {
+          errors[param.key] = 'Must be a number';
+        } else if (!isFractionalStep(param) && !Number.isInteger(parsed)) {
           errors[param.key] = 'Must be a whole number';
         } else if (param.min !== undefined && parsed < param.min) {
           errors[param.key] = `Minimum ${param.min}`;
@@ -820,20 +862,58 @@ export function CommandConsolePage() {
                       : undefined
                   }
                 >
-                  {groupedCommands.map(({ group, commands }) => (
+                  <div className="command-menu__search">
+                    <input
+                      ref={menuFilterRef}
+                      type="search"
+                      className="control-input"
+                      placeholder="Filter commands"
+                      aria-label="Filter commands"
+                      value={menuFilter}
+                      onChange={(event) => setMenuFilter(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault();
+                          const first = filteredCommands[0]?.commands[0];
+                          if (first) setCommand(first);
+                        }
+                      }}
+                    />
+                  </div>
+                  {filteredCommands.length === 0 ? (
+                    <div className="command-menu__empty">No matching commands</div>
+                  ) : null}
+                  {filteredCommands.map(({ group, commands }) => (
                     <div key={group} className="command-menu__group">
                       <div className="command-menu__title">{group}</div>
-                      {commands.map((command) => (
-                        <button
-                          key={command.name}
-                          type="button"
-                          className={`command-menu__item ${command.name === selectedCommand.name ? 'is-active' : ''}`}
-                          onClick={() => setCommand(command)}
-                        >
-                          <span className="command-menu__item-name">{command.name}</span>
-                          <span className="command-menu__item-desc">{command.description}</span>
-                        </button>
-                      ))}
+                      {commands.map((command) => {
+                        const isFavorite = favorites.includes(command.name);
+                        return (
+                          <div key={command.name} className="command-menu__row">
+                            <button
+                              type="button"
+                              className={`command-menu__item ${command.name === selectedCommand.name ? 'is-active' : ''}`}
+                              onClick={() => setCommand(command)}
+                            >
+                              <span className="command-menu__item-name">{command.name}</span>
+                              <span className="command-menu__item-desc">{command.description}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className={`command-menu__fav ${isFavorite ? 'is-on' : ''}`}
+                              aria-label={
+                                isFavorite
+                                  ? `Remove ${command.name} from favorites`
+                                  : `Add ${command.name} to favorites`
+                              }
+                              aria-pressed={isFavorite}
+                              onClick={() => toggleFavorite(command.name)}
+                            >
+                              {isFavorite ? <MdStar size={18} /> : <MdStarBorder size={18} />}
+                            </button>
+                          </div>
+                        );
+                      })}
                     </div>
                   ))}
                 </div>
@@ -940,7 +1020,9 @@ export function CommandConsolePage() {
                             autoComplete={param.secret ? 'off' : undefined}
                             inputMode={
                               param.type === 'duration' || param.type === 'number'
-                                ? 'numeric'
+                                ? isFractionalStep(param)
+                                  ? 'decimal'
+                                  : 'numeric'
                                 : undefined
                             }
                             min={param.min}

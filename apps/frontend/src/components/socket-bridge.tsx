@@ -201,6 +201,10 @@ export function SocketBridge() {
           }
         }
       }
+      const alertAddon = addonOfAlert(payload);
+      if (alertAddon && !addonEnabled(alertAddon)) {
+        return;
+      }
       // Handle real-time tracking updates from TDOA/RSSI triangulation
       if (isTrackingUpdateEvent(payload)) {
         const normalizedMac = normalizeMacKey(payload.mac);
@@ -315,8 +319,7 @@ export function SocketBridge() {
 
       if (isAdsbTracksEvent(payload)) {
         // Check if ADS-B addon is enabled for this user
-        const adsbAddonEnabled = currentUser?.preferences?.notifications?.addons?.adsb ?? false;
-        if (!adsbAddonEnabled) {
+        if (!addonEnabled('adsb')) {
           return; // Skip processing if addon is disabled
         }
 
@@ -355,8 +358,7 @@ export function SocketBridge() {
       }
       if (isAcarsMessagesEvent(payload)) {
         // Check if ACARS addon is enabled for this user
-        const acarsAddonEnabled = currentUser?.preferences?.notifications?.addons?.acars ?? false;
-        if (!acarsAddonEnabled) {
+        if (!addonEnabled('acars')) {
           return; // Skip processing if addon is disabled
         }
 
@@ -1614,6 +1616,25 @@ function isChatClearEvent(payload: unknown): payload is ChatClearEvent {
   }
   const base = payload as Partial<ChatClearEvent>;
   return base.type === 'chat.clear';
+}
+
+function addonEnabled(name: 'adsb' | 'acars'): boolean {
+  return useAuthStore.getState().user?.preferences?.notifications?.addons?.[name] ?? false;
+}
+
+function addonOfAlert(payload: unknown): 'adsb' | 'acars' | null {
+  if (!payload || typeof payload !== 'object') {
+    return null;
+  }
+  const base = payload as { type?: string; category?: string; data?: { entityType?: unknown } };
+  if (base.type !== 'event.alert') {
+    return null;
+  }
+  const category = typeof base.category === 'string' ? base.category.toLowerCase() : '';
+  if (category === 'adsb-alert' || (category === 'geofence' && base.data?.entityType === 'adsb')) {
+    return 'adsb';
+  }
+  return category === 'acars-alert' ? 'acars' : null;
 }
 
 function isAdsbTracksEvent(
