@@ -68,12 +68,13 @@ services:
       AHCC_TS_UPSTREAM: ${AHCC_TS_UPSTREAM:-http://cc_frontend:80}
       AHCC_TILE_CACHE: /app/data/tiles
       AHCC_TILE_CACHE_MAX_MB: ${AHCC_TILE_CACHE_MAX_MB:-2048}
+      AHCC_DB_MISMATCH: ${AHCC_DB_MISMATCH:-abort}
     ports:
       - '127.0.0.1:3000:3000'
     volumes:
       - ./.git:/app/.git:ro
       - matter-state:/app/data/matter
-      - remote-secrets:/app/apps/backend/.secrets
+      - backend-secrets:/app/apps/backend/.secrets
       - tile-cache:/app/data/tiles
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3000/healthz').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"]
@@ -163,5 +164,5 @@ volumes:
   tailscale-state:
   matter-state:
   signal-state:
-  remote-secrets:
+  backend-secrets:
   tile-cache:
