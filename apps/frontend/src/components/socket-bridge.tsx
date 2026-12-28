@@ -50,9 +50,9 @@ const HTTP_LINK_REGEX = /^https?:\/\//i;
 
 type TerminalEntryInput = Omit<TerminalEntry, 'id' | 'timestamp'> & { timestamp?: string };
 
-const replayState: { connectedBefore: boolean; bootId: string | null; seen: Set<number> } = {
-  connectedBefore: false,
+const replayState: { bootId: string | null; lastSeq: number; seen: Set<number> } = {
   bootId: null,
+  lastSeq: 0,
   seen: new Set(),
 };
 
@@ -84,10 +84,17 @@ export function SocketBridge() {
     const handleInit = (payload: unknown) => {
       if (isInitPayload(payload)) {
         if (typeof payload.bootId === 'string') {
-          if (replayState.connectedBefore) {
-            socket.emit('replay', { since: 0 });
+          if (replayState.bootId === null) {
+            replayState.lastSeq = payload.seq ?? 0;
+          } else {
+            const restarted = replayState.bootId !== payload.bootId;
+            if (restarted) {
+              replayState.lastSeq = 0;
+              replayState.seen = new Set();
+            }
+            socket.emit('replay', { since: replayState.lastSeq });
           }
-          replayState.connectedBefore = true;
+          replayState.bootId = payload.bootId;
         }
         setInitialNodes(payload.nodes);
         if (Array.isArray(payload.geofences)) {
@@ -188,12 +195,14 @@ export function SocketBridge() {
       if (typeof stamp?.seq === 'number' && typeof stamp.bootId === 'string') {
         if (stamp.bootId !== replayState.bootId) {
           replayState.bootId = stamp.bootId;
+          replayState.lastSeq = 0;
           replayState.seen = new Set();
         }
         if (replayState.seen.has(stamp.seq)) {
           return;
         }
         replayState.seen.add(stamp.seq);
+        replayState.lastSeq = Math.max(replayState.lastSeq, stamp.seq);
         if (replayState.seen.size > 1000) {
           const oldest = replayState.seen.values().next().value;
           if (oldest !== undefined) {
@@ -810,6 +819,7 @@ interface InitPayload {
   geofences?: Geofence[];
   drones?: Drone[];
   bootId?: string;
+  seq?: number;
 }
 
 function isInitPayload(payload: unknown): payload is InitPayload {

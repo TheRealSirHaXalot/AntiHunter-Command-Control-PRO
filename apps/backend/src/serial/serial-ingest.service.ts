@@ -134,8 +134,31 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
 
   onModuleDestroy(): void {
     this.subscription?.unsubscribe();
+    clearTimeout(this.notSavedTimer);
     this.ingestQueue.clear();
   }
+
+  private notSavedCount = 0;
+  private notSavedTimer?: NodeJS.Timeout;
+
+  private readonly notSaved = (error: unknown): void => {
+    if (this.notSavedTimer) {
+      this.notSavedCount += 1;
+      return;
+    }
+    this.logger.error(
+      `Shown live, but saving or checking alert rules failed: ${
+        error instanceof Error ? (error.stack ?? error.message) : error
+      }`,
+    );
+    this.notSavedTimer = setTimeout(() => {
+      this.notSavedTimer = undefined;
+      if (this.notSavedCount > 0) {
+        this.logger.error(`${this.notSavedCount} more events in 5 s were not saved or checked`);
+        this.notSavedCount = 0;
+      }
+    }, 5000);
+  };
 
   private enqueueEvent(event: SerialParseResult): void {
     const backlog = this.ingestQueue.size;
@@ -176,19 +199,21 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
           const temperatureUpdatedAt =
             event.temperatureUpdatedAt ??
             (temperatureProvided ? (event.timestamp ?? new Date()) : undefined);
-          await this.nodesService.upsert({
-            id: event.nodeId,
-            name: event.nodeId,
-            lat: event.lat ?? null,
-            lon: event.lon ?? null,
-            lastMessage: event.lastMessage,
-            ts: event.timestamp ?? new Date(),
-            lastSeen: event.timestamp ?? new Date(),
-            siteId,
-            temperatureC: event.temperatureC,
-            temperatureF: event.temperatureF,
-            temperatureUpdatedAt,
-          });
+          await this.nodesService
+            .upsert({
+              id: event.nodeId,
+              name: event.nodeId,
+              lat: event.lat ?? null,
+              lon: event.lon ?? null,
+              lastMessage: event.lastMessage,
+              ts: event.timestamp ?? new Date(),
+              lastSeen: event.timestamp ?? new Date(),
+              siteId,
+              temperatureC: event.temperatureC,
+              temperatureF: event.temperatureF,
+              temperatureUpdatedAt,
+            })
+            .catch(this.notSaved);
           this.gateway.emitEvent({
             type: 'node.telemetry',
             nodeId: event.nodeId,
@@ -253,15 +278,12 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
             channel: event.channel,
           };
 
-          await this.inventoryService.recordDetection(
-            detectionForPersistence,
-            siteId,
-            nodeLat,
-            nodeLon,
-          );
+          await this.inventoryService
+            .recordDetection(detectionForPersistence, siteId, nodeLat, nodeLon)
+            .catch(this.notSaved);
 
           if (estimate?.shouldPersist) {
-            await this.trackingService.persistEstimate(estimate.mac, estimate);
+            await this.trackingService.persistEstimate(estimate.mac, estimate).catch(this.notSaved);
           }
 
           const trackingPayload = estimate
@@ -274,16 +296,18 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
               }
             : undefined;
 
-          await this.alertRulesEngine.evaluateTargetDetection({
-            event,
-            siteId,
-            nodeName: nodeSnapshot?.name ?? event.nodeId ?? undefined,
-            nodeLat,
-            nodeLon,
-            lat: latForRecord ?? undefined,
-            lon: lonForRecord ?? undefined,
-            timestamp: detectionTime,
-          });
+          await this.alertRulesEngine
+            .evaluateTargetDetection({
+              event,
+              siteId,
+              nodeName: nodeSnapshot?.name ?? event.nodeId ?? undefined,
+              nodeLat,
+              nodeLon,
+              lat: latForRecord ?? undefined,
+              lon: lonForRecord ?? undefined,
+              timestamp: detectionTime,
+            })
+            .catch(this.notSaved);
 
           this.gateway.emitEvent({
             type: 'event.target',
@@ -342,12 +366,9 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
             channel: event.channel,
             raw: event.raw ?? '',
           };
-          await this.inventoryService.recordDetection(
-            asTarget,
-            siteId,
-            nodeSnapshot?.lat,
-            nodeSnapshot?.lon,
-          );
+          await this.inventoryService
+            .recordDetection(asTarget, siteId, nodeSnapshot?.lat, nodeSnapshot?.lon)
+            .catch(this.notSaved);
         }
         break;
       case 'alert':
@@ -385,45 +406,51 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
           })();
 
           if (allowNodePositionUpdate && event.nodeId && lat != null && lon != null) {
-            await this.nodesService.upsert({
-              id: event.nodeId,
-              name: event.nodeId,
-              lat,
-              lon,
-              lastMessage: sanitizedMessage ?? event.message,
-              ts: timestamp,
-              lastSeen: timestamp,
-              siteId,
-              ...(temperatureProvided && {
-                temperatureC,
-                temperatureF,
-                temperatureUpdatedAt,
-              }),
-            });
+            await this.nodesService
+              .upsert({
+                id: event.nodeId,
+                name: event.nodeId,
+                lat,
+                lon,
+                lastMessage: sanitizedMessage ?? event.message,
+                ts: timestamp,
+                lastSeen: timestamp,
+                siteId,
+                ...(temperatureProvided && {
+                  temperatureC,
+                  temperatureF,
+                  temperatureUpdatedAt,
+                }),
+              })
+              .catch(this.notSaved);
           }
           if (event.nodeId && !this.nodesService.getSnapshotById(event.nodeId)) {
-            await this.nodesService.upsert({
-              id: event.nodeId,
-              name: event.nodeId,
-              lastMessage: sanitizedMessage ?? event.message,
-              ts: timestamp,
-              lastSeen: timestamp,
-              siteId,
-            });
+            await this.nodesService
+              .upsert({
+                id: event.nodeId,
+                name: event.nodeId,
+                lastMessage: sanitizedMessage ?? event.message,
+                ts: timestamp,
+                lastSeen: timestamp,
+                siteId,
+              })
+              .catch(this.notSaved);
           }
           if (event.nodeId && (event.message || sanitizedMessage)) {
-            await this.nodesService.updateLastMessage(
-              event.nodeId,
-              sanitizedMessage ?? event.message ?? '',
-              timestamp,
-              temperatureProvided
-                ? {
-                    temperatureC,
-                    temperatureF,
-                    temperatureUpdatedAt,
-                  }
-                : undefined,
-            );
+            await this.nodesService
+              .updateLastMessage(
+                event.nodeId,
+                sanitizedMessage ?? event.message ?? '',
+                timestamp,
+                temperatureProvided
+                  ? {
+                      temperatureC,
+                      temperatureF,
+                      temperatureUpdatedAt,
+                    }
+                  : undefined,
+              )
+              .catch(this.notSaved);
           }
           void this.takService.streamAlert({
             level: event.level,
@@ -550,21 +577,23 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
 
                 // Update inventory without position calculation
                 try {
-                  await this.inventoryService.recordDetection(
-                    {
-                      kind: 'target-detected',
-                      nodeId: event.nodeId,
-                      mac: macString,
-                      rssi: triRssi ?? 0,
-                      type: triData.type ? String(triData.type) : undefined,
-                      lat: triLat,
-                      lon: triLon,
-                      raw: event.raw,
-                    },
-                    siteId,
-                    triLat,
-                    triLon,
-                  );
+                  await this.inventoryService
+                    .recordDetection(
+                      {
+                        kind: 'target-detected',
+                        nodeId: event.nodeId,
+                        mac: macString,
+                        rssi: triRssi ?? 0,
+                        type: triData.type ? String(triData.type) : undefined,
+                        lat: triLat,
+                        lon: triLon,
+                        raw: event.raw,
+                      },
+                      siteId,
+                      triLat,
+                      triLon,
+                    )
+                    .catch(this.notSaved);
                 } catch (error) {
                   this.logger.warn(
                     `Failed to update inventory for TARGET_DATA ${macString}: ${
@@ -656,7 +685,7 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
         }
         break;
       case 'command-ack':
-        await this.commandsService.handleAck(event);
+        await this.commandsService.handleAck(event).catch(this.notSaved);
         this.gateway.emitEvent({
           type: 'command.ack',
           nodeId: event.nodeId,
@@ -683,7 +712,7 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
           );
         break;
       case 'command-result':
-        await this.commandsService.handleResult(event);
+        await this.commandsService.handleResult(event).catch(this.notSaved);
         this.gateway.emitEvent({
           type: 'command.result',
           nodeId: event.nodeId,
@@ -744,21 +773,23 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
           });
 
           if (this.recordDroneInventory && event.mac && event.nodeId) {
-            await this.inventoryService.recordDetection(
-              {
-                kind: 'target-detected',
-                nodeId: event.nodeId,
-                mac: event.mac,
-                rssi: event.rssi,
-                type: 'Drone',
-                lat: event.lat,
-                lon: event.lon,
-                raw: event.raw,
-              },
-              resolvedSiteId,
-              event.lat,
-              event.lon,
-            );
+            await this.inventoryService
+              .recordDetection(
+                {
+                  kind: 'target-detected',
+                  nodeId: event.nodeId,
+                  mac: event.mac,
+                  rssi: event.rssi,
+                  type: 'Drone',
+                  lat: event.lat,
+                  lon: event.lon,
+                  raw: event.raw,
+                },
+                resolvedSiteId,
+                event.lat,
+                event.lon,
+              )
+              .catch(this.notSaved);
           }
 
           this.gateway.emitEvent({
@@ -818,12 +849,9 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
         const nodeSnapshot = probeEvent.nodeId
           ? this.nodesService.getSnapshotById(probeEvent.nodeId)
           : undefined;
-        await this.inventoryService.recordDetection(
-          asTarget,
-          siteId,
-          nodeSnapshot?.lat,
-          nodeSnapshot?.lon,
-        );
+        await this.inventoryService
+          .recordDetection(asTarget, siteId, nodeSnapshot?.lat, nodeSnapshot?.lon)
+          .catch(this.notSaved);
 
         this.gateway.emitEvent({
           type: 'event.probe-hit',
@@ -1021,7 +1049,13 @@ export class SerialIngestService implements OnModuleInit, OnModuleDestroy {
           event.ssid ?? '',
         ].join(':');
       case 'command-ack':
-        return ['ack', event.nodeId ?? 'unknown', event.ackType, event.status].join(':');
+        return [
+          'ack',
+          event.nodeId ?? 'unknown',
+          event.ackType,
+          event.status,
+          /[A-Z][A-Z0-9_]*_(?:ACK|DONE)\b.*$/.exec(event.raw ?? '')?.[0] ?? '',
+        ].join(':');
       case 'command-result':
         return ['result', event.nodeId ?? 'unknown', event.command, event.payload].join(':');
       case 'raw':

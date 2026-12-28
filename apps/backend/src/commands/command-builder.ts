@@ -54,6 +54,7 @@ const COMMAND_HANDLERS = new Map<string, CommandHandler>([
   ['STATUS', expectNoParams],
   ['CONFIG_BAND', handleConfigBand],
   ['CONFIG_CHANNELS', handleConfigChannels],
+  ['CONFIG_GPS', handleConfigGps],
   ['CONFIG_TARGETS', handleConfigTargets],
   ['CONFIG_RSSI', handleConfigRssi],
   ['CONFIG_NODEID', handleConfigNodeId],
@@ -121,6 +122,8 @@ const COMMAND_HANDLERS = new Map<string, CommandHandler>([
   ['PROBE_DB_CLEAR', expectNoParams],
   ['BASELINE_WATCH', expectNoParams],
   ['BASELINE_RESET', expectNoParams],
+  ['BASELINE_TRILAT', handleBaselineTrilat],
+  ['BASELINE_TRILAT_STATUS', expectNoParams],
   ['RANDOMIZATION_RESET', expectNoParams],
   ['PCAP_AUTO', handlePcapAuto],
   ['SD_REPAIR', handleSdRepair],
@@ -564,6 +567,44 @@ function handleBaselineStart(params: string[]): string[] {
     output.push(normalizeForever(params[1]));
   }
   return output;
+}
+
+function handleConfigGps(params: string[]): string[] {
+  const parts = params
+    .join(',')
+    .split(/[\s,]+/)
+    .filter(Boolean);
+  if (parts.length === 0) {
+    return [];
+  }
+  if (parts.length === 1 && parts[0].toUpperCase() === 'OFF') {
+    return ['OFF'];
+  }
+  const inRange = (raw: string, limit: number) =>
+    /^-?\d+(?:\.\d+)?$/.test(raw) && Math.abs(Number(raw)) <= limit;
+  if (parts.length !== 2 || !inRange(parts[0], 90) || !inRange(parts[1], 180)) {
+    throw new BadRequestException(
+      'CONFIG_GPS expects latitude,longitude in decimal degrees, OFF, or nothing to read it.',
+    );
+  }
+  return [parts.join(',')];
+}
+
+function handleBaselineTrilat(params: string[]): string[] {
+  const state = params[0]?.trim().toUpperCase();
+  if ((state !== 'ON' && state !== 'OFF') || params.length > (state === 'ON' ? 2 : 1)) {
+    throw new BadRequestException(
+      'BASELINE_TRILAT expects ON with optional seconds (10-3600), or OFF.',
+    );
+  }
+  if (params.length === 1) {
+    return [state];
+  }
+  const seconds = /^\d{1,4}$/.test(params[1].trim()) ? Number(params[1]) : 0;
+  if (seconds < 10 || seconds > 3600) {
+    throw new BadRequestException('BASELINE_TRILAT seconds must be 10-3600.');
+  }
+  return [state, seconds.toString()];
 }
 
 function handleTriangulateStart(params: string[]): string[] {
