@@ -2905,7 +2905,7 @@ body.theme-dark .control-chip[disabled] {
 .config-grid {
   display: grid;
   gap: 1.5rem;
-  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
   align-items: start;
 }
 .config-grid--single {
@@ -3122,7 +3122,7 @@ body.theme-dark .control-chip[disabled] {
 .alarm-grid {
   display: grid;
   gap: 0.9rem;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
   max-width: 980px;
 }
 .alarm-level-card {
@@ -4127,7 +4127,7 @@ body.theme-dark .control-chip[disabled] {
 .alert-color-grid {
   display: grid;
   gap: 0.75rem;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
   max-width: 980px;
 }
 .theme-color-section {
@@ -6432,7 +6432,7 @@ body.theme-dark .strategy-table__row--selected {
 }
 .remote-subsection .form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
   gap: 0.85rem 1rem;
   align-items: start;
 }
