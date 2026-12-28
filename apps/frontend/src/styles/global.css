@@ -4466,7 +4466,7 @@ body.theme-dark .alert-color-item {
 }
 @media (max-width: 1024px) {
   .config-shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .config-menu {
     flex-direction: row;
@@ -5264,6 +5264,9 @@ body.theme-dark .strategy-table__row--selected {
   display: flex;
   justify-content: flex-end;
   margin-bottom: 0.75rem;
+}
+.alerts-events-card .alerts-events__table {
+  overflow-x: auto;
 }
 .alerts-events-card table {
   width: 100%;
