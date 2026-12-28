@@ -75,6 +75,7 @@ services:
       - ./.git:/app/.git:ro
       - matter-state:/app/data/matter
       - backend-secrets:/app/apps/backend/.secrets
+      - db-backups:/app/apps/backend/backups
       - tile-cache:/app/data/tiles
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3000/healthz').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"]
@@ -165,4 +166,5 @@ volumes:
   matter-state:
   signal-state:
   backend-secrets:
+  db-backups:
   tile-cache:

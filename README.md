@@ -621,7 +621,7 @@ To change the admin login, database URL, mail server, or serial port, edit the `
 
 ```bash
 docker compose logs -f backend      # or frontend, or postgres
-docker compose down                 # add --volumes to also delete the database
+docker compose down                 # add --volumes to also delete the database and its backups
 ```
 
 #### Upgrades and other settings
@@ -1089,6 +1089,8 @@ On a mismatch (e.g. the database was used with another branch) it shows the diff
 | Stop | Exit, no changes. |
 
 No terminal (Docker, CI, systemd): set `AHCC_DB_MISMATCH` to `repair`, `backup-repair`, `ignore` or `abort` (default).
+
+Docker keeps the backups in the `db-backups` volume. Copy them out with `docker compose cp backend:/app/apps/backend/backups ../ahcc-backups`.
 
 ## Running the Stack
 
