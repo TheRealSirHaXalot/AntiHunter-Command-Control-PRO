@@ -2,8 +2,10 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import { ConfigService } from '@nestjs/config';
 import { AlarmLevel, Prisma, WebhookEventType } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
+import { lookup } from 'node:dns/promises';
 import { createReadStream, existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { isIP } from 'node:net';
 import { join } from 'node:path';
 import readline from 'node:readline';
 import { clearInterval as clearIntervalSafe, setInterval as setIntervalSafe } from 'node:timers';
@@ -22,18 +24,53 @@ import { PrismaService } from '../prisma/prisma.service';
 import { WebhookDispatcherService } from '../webhooks/webhook-dispatcher.service';
 import { CommandCenterGateway } from '../ws/command-center.gateway';
 
-function validateFeedUrl(urlString: string): string {
+function isPrivateIp(ip: string): boolean {
+  const parts = ip.split('.').map(Number);
+  if (parts.length === 4 && parts.every((n) => n >= 0 && n <= 255)) {
+    const [a, b] = parts;
+    if (a === 10) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 127) return true;
+    if (a === 0) return true;
+    if (a === 169 && b === 254) return true;
+    if (a >= 224) return true;
+  }
+  if (ip.includes(':')) {
+    const lower = ip.toLowerCase();
+    if (lower === '::1' || lower === '::' || lower.startsWith('fe80:') || lower.startsWith('fc') || lower.startsWith('fd')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function validateFeedUrlSync(urlString: string): URL {
   const parsed = new URL(urlString);
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error('Only HTTP and HTTPS protocols are allowed');
   }
+  if (parsed.username || parsed.password) {
+    throw new Error('Credentials in feed URL are not allowed');
+  }
   const host = parsed.hostname.toLowerCase();
-  if (
-    host === '169.254.169.254' ||
-    host === 'metadata.google.internal' ||
-    host === 'metadata.aws.internal'
-  ) {
+  if (host === 'metadata.google.internal' || host === 'metadata.aws.internal') {
     throw new Error('Access to cloud metadata endpoints is not allowed');
+  }
+  if (isIP(host) && isPrivateIp(host)) {
+    throw new Error('Access to private/internal network addresses is not allowed');
+  }
+  return parsed;
+}
+
+async function validateFeedUrl(urlString: string): Promise<string> {
+  const parsed = validateFeedUrlSync(urlString);
+  const host = parsed.hostname.toLowerCase();
+  if (!isIP(host)) {
+    const { address } = await lookup(host);
+    if (isPrivateIp(address)) {
+      throw new Error(`Feed hostname "${host}" resolves to private address`);
+    }
   }
   return urlString;
 }
@@ -414,7 +451,7 @@ export class AdsbService implements OnModuleInit, OnModuleDestroy {
     }
     if (config.feedUrl !== undefined) {
       const trimmed = String(config.feedUrl).trim();
-      validateFeedUrl(trimmed);
+      await validateFeedUrl(trimmed);
       this.feedUrl = trimmed;
     }
     if (config.intervalMs && Number.isFinite(config.intervalMs)) {
@@ -697,13 +734,12 @@ export class AdsbService implements OnModuleInit, OnModuleDestroy {
     if (!this.feedUrl) {
       throw new Error('No ADSB feed URL configured');
     }
-    const feedUrl = validateFeedUrl(this.feedUrl);
-    // codeql[js/request-forgery] Admin-configured URL with protocol validation
+    const feedUrl = await validateFeedUrl(this.feedUrl);
     const response = await fetch(feedUrl, { redirect: 'manual' });
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
       if (location) {
-        validateFeedUrl(new URL(location, feedUrl).toString());
+        await validateFeedUrl(new URL(location, feedUrl).toString());
       }
       throw new Error('Redirect not followed - update feed URL directly');
     }
