@@ -6,7 +6,7 @@ WORKDIR /app
 ENV PNPM_HOME="/root/.local/share/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 RUN corepack enable
-RUN corepack prepare pnpm@12.4.2 --activate
+RUN corepack prepare pnpm@12.30.1 --activate
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY apps/backend/package.json apps/backend/
@@ -29,7 +29,7 @@ ENV NODE_ENV=production
 ENV PNPM_HOME="/root/.local/share/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
 RUN corepack enable
-RUN corepack prepare pnpm@12.4.2 --activate
+RUN corepack prepare pnpm@12.30.1 --activate
 
 # Copy workspace metadata so pnpm can resolve symlinks
 COPY --from=builder /app/pnpm-lock.yaml ./pnpm-lock.yaml
@@ -45,8 +45,12 @@ RUN pnpm install --frozen-lockfile --prod --filter @command-center/backend...
 
 ENV npm_config_cache=/app/.npm-cache
 
-# Provide udevadm and git inside the container
-RUN apt-get update  && apt-get install -y --no-install-recommends udev git  && rm -rf /var/lib/apt/lists/*
+# Provide udevadm, git and pg_dump (same major version as the postgres service) inside the container
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends udev git ca-certificates postgresql-common \
+  && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
+  && apt-get install -y --no-install-recommends postgresql-client-16 \
+  && rm -rf /var/lib/apt/lists/*
 
 # Copy backend artefacts
 COPY --from=builder /app/apps/backend ./apps/backend
@@ -60,7 +64,7 @@ RUN pnpm --filter @command-center/backend exec prisma generate \
 COPY docker/backend-entrypoint.sh ./backend-entrypoint.sh
 RUN sed -i 's/\r$//' ./backend-entrypoint.sh && chmod +x ./backend-entrypoint.sh
 
-RUN mkdir -p /app/data/tiles /app/apps/backend/.secrets /app/.npm-cache \
+RUN mkdir -p /app/data/matter /app/data/tiles /app/apps/backend/.secrets /app/apps/backend/backups /app/.npm-cache \
   && chown -R node:node /app/apps/backend /app/data /app/.npm-cache \
     /app/node_modules/.pnpm/prisma@* /app/node_modules/.pnpm/@prisma+client@*
 

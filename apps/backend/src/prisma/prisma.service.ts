@@ -10,6 +10,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       adapter: new PrismaPg({
         connectionString: configService.get<string>('database.url', ''),
         connectionTimeoutMillis: 5000,
+        query_timeout: 60_000,
       }),
       log: [
         { emit: 'event', level: 'query' },

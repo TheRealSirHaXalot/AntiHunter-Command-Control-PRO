@@ -296,6 +296,21 @@
     gap: 0.75rem;
   }
 
+  .console-form .form-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .console-form .form-row > *,
+  .console-form .parameter-control input {
+    min-width: 0;
+  }
+
+  .console-form .form-row code,
+  .console-form .form-row pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
   .command-selector-wrapper {
     width: 100%;
     display: block;
@@ -357,8 +372,10 @@
     justify-content: center;
   }
 
-  .config-header-controls > .control-chip {
+  .controls-row.config-header-controls.serial-card-controls > .control-chip {
+    flex: 0 0 auto;
     width: 100%;
+    max-width: 100%;
     justify-content: center;
   }
 
@@ -828,5 +845,18 @@
 
   .inventory-table--cards .inventory-actions .control-chip {
     flex: 1;
+  }
+}
+
+@media (max-width: 480px) {
+  .mqtt-password-row,
+  .color-row {
+    flex-wrap: wrap;
+  }
+
+  .mqtt-password-row input,
+  .color-row-details {
+    flex: 1 1 100%;
+    min-width: 0;
   }
 }
