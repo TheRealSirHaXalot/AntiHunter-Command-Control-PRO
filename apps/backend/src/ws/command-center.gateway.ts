@@ -34,6 +34,15 @@ import { FirewallBlockedException, FirewallService } from '../firewall/firewall.
 import { GeofenceEvent, GeofenceResponse, GeofencesService } from '../geofences/geofences.service';
 import { NodesService } from '../nodes/nodes.service';
 
+const TOKEN_ERRORS = new Set(['JsonWebTokenError', 'TokenExpiredError', 'NotBeforeError']);
+
+function isRefusedLogin(error: unknown): boolean {
+  return (
+    error instanceof UnauthorizedException ||
+    (error instanceof Error && TOKEN_ERRORS.has(error.name))
+  );
+}
+
 @WebSocketGateway({
   namespace: '/ws',
   cors: { origin: true, credentials: true },
@@ -103,7 +112,8 @@ export class CommandCenterGateway
         client.disconnect(true);
         return;
       }
-      throw error;
+      this.retryLater(client, error);
+      return;
     }
 
     try {
@@ -124,6 +134,10 @@ export class CommandCenterGateway
       client.data.userId = payload.sub;
       client.data.role = payload.role;
     } catch (error) {
+      if (!isRefusedLogin(error)) {
+        this.retryLater(client, error);
+        return;
+      }
       client.emit('error', 'unauthorized');
       client.disconnect(true);
       return;
@@ -139,6 +153,9 @@ export class CommandCenterGateway
       );
     }
 
+    if (client.disconnected) {
+      return;
+    }
     const drones = this.dronesService.getSnapshot();
 
     client.emit('init', {
@@ -146,12 +163,20 @@ export class CommandCenterGateway
       geofences,
       drones,
       bootId: this.bootId,
+      seq: this.eventSeq,
     });
     const subscription = this.nodesService.getDiffStream().subscribe((diff) => {
       client.emit('nodes', diff);
     });
 
     this.clientDiffSubscriptions.set(client.id, subscription);
+  }
+
+  private retryLater(client: Socket, error: unknown): void {
+    this.logger.warn(
+      `Closed a new dashboard connection, it will retry: ${error instanceof Error ? error.message : error}`,
+    );
+    client.conn.close();
   }
 
   handleDisconnect(@ConnectedSocket() client: Socket): void {

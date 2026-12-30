@@ -14,6 +14,7 @@ import { SerialPortStream } from '@serialport/stream';
 import { randomUUID } from 'crypto';
 import { Observable, Subject } from 'rxjs';
 
+import { AsyncQueue } from './async-queue';
 import { DeviceResendTracker } from './device-resend';
 import {
   ChannelRoleName,
@@ -81,56 +82,6 @@ function resolveBinding(): AutoDetectTypes {
   }
 
   throw new Error('No serialport binding available for the current platform');
-}
-
-class AsyncQueue {
-  private pending: Array<() => Promise<void>> = [];
-  private active = false;
-
-  add<T>(task: () => Promise<T>, priority = false): Promise<T> {
-    return new Promise<T>((resolve, reject) => {
-      const wrapped = async () => {
-        try {
-          const result = await task();
-          resolve(result);
-        } catch (error) {
-          reject(error);
-        }
-      };
-      if (priority) {
-        this.pending.unshift(wrapped);
-      } else {
-        this.pending.push(wrapped);
-      }
-      void this.process();
-    });
-  }
-
-  clear(): void {
-    this.pending = [];
-  }
-
-  private async process(): Promise<void> {
-    if (this.active) {
-      return;
-    }
-    this.active = true;
-    while (this.pending.length > 0) {
-      const next = this.pending.shift();
-      if (!next) {
-        continue;
-      }
-      try {
-        await next();
-      } catch {
-        // Individual task already rejected; continue processing the queue.
-      }
-    }
-    this.active = false;
-    if (this.pending.length > 0) {
-      void this.process();
-    }
-  }
 }
 
 async function loadMeshModule(): Promise<MeshProtoModule> {
@@ -316,6 +267,8 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
   private reconnectTimer?: NodeJS.Timeout;
   private radioHeartbeatTimer?: NodeJS.Timeout;
   private manualDisconnect = false;
+  private userDisconnected = false;
+  private readonly openWrites = new Set<(reason: Error) => void>();
   private lifecycle: Promise<void> = Promise.resolve();
   private heldTextLines?: string[];
   private readonly clusterRole: SerialClusterRole;
@@ -1094,6 +1047,7 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
       this.updateReplicaState(state);
       return;
     }
+    this.userDisconnected = false;
     await this.serializeLifecycle(() => this.connectInternal(options));
     this.broadcastState();
   }
@@ -1102,6 +1056,7 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
     if (this.clusterRole === 'replica') {
       return;
     }
+    this.userDisconnected = false;
     await this.serializeLifecycle(async () => {
       await this.performDisconnect();
       this.manualDisconnect = false;
@@ -1129,6 +1084,8 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
       this.updateReplicaState(state);
       return;
     }
+    this.userDisconnected = true;
+    this.clearReconnectTimer();
     await this.serializeLifecycle(() => this.performDisconnect());
     this.broadcastState();
   }
@@ -1203,7 +1160,7 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
           sendChannel: options?.sendChannel,
         };
         await this.serialConfigService.updateConfig({
-          devicePath: candidatePath,
+          devicePath: options?.path?.trim() ? candidatePath : undefined,
           baud: baudRate,
           delimiter: delimiterToken,
           enabled: true,
@@ -1283,7 +1240,7 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
     const isStopCommand = built.name === 'STOP';
     if (isStopCommand) {
       this.logger.warn('STOP command requested; clearing pending command queue');
-      this.commandQueue.clear();
+      this.commandQueue.clear(new BadRequestException('Canceled by STOP before it was sent'));
     }
 
     await this.commandQueue.add(async () => {
@@ -1561,7 +1518,10 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
     this.port = undefined;
     this.protocolParser.reset();
     this.connectionOptions = undefined;
-    this.commandQueue.clear();
+    const closed = new BadRequestException('Serial port closed before the command was sent');
+    this.commandQueue.clear(closed);
+    this.openWrites.forEach((reject) => reject(closed));
+    this.openWrites.clear();
     this.globalRate.count = 0;
     this.globalRate.resetAt = 0;
     this.targetRates.clear();
@@ -1581,7 +1541,7 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
   }
 
   private scheduleReconnect(reason: string): void {
-    if (this.manualDisconnect) {
+    if (this.manualDisconnect || this.userDisconnected) {
       return;
     }
     if (this.reconnectMaxAttempts > 0 && this.reconnectAttempts >= this.reconnectMaxAttempts) {
@@ -1618,12 +1578,15 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async writeBuffer(buffer: Buffer): Promise<void> {
+    let abort: ((reason: Error) => void) | undefined;
     await new Promise<void>((resolve, reject) => {
       const port = this.port;
       if (!port) {
         reject(new BadRequestException('Serial port is not connected'));
         return;
       }
+      abort = reject;
+      this.openWrites.add(abort);
       port.write(buffer, (err) => {
         if (err) {
           this.lastError = err.message;
@@ -1657,6 +1620,8 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
           resolve();
         });
       });
+    }).finally(() => {
+      if (abort) this.openWrites.delete(abort);
     });
   }
 
@@ -2905,7 +2870,8 @@ export class SerialService implements OnModuleInit, OnModuleDestroy {
         const tag = /IDENTITY:([^\s]+)/.exec(content)?.[1] || '';
         const band = /\s([WB])\s/.exec(content)?.[1] || '';
         const anchor = /Anchor:((?:[0-9A-F]{2}:){5}[0-9A-F]{2})/i.exec(content)?.[1] || '';
-        return `${nodeId}:IDENTITY:${tag}:${band}:${anchor.toUpperCase()}`;
+        const macs = /MACs:(\d+)/.exec(content)?.[1] || '';
+        return `${nodeId}:IDENTITY:${tag}:${band}:${anchor.toUpperCase()}:${macs}`;
       }
 
       case 'GPS': {

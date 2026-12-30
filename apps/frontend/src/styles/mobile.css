@@ -296,6 +296,21 @@
     gap: 0.75rem;
   }
 
+  .console-form .form-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .console-form .form-row > *,
+  .console-form .parameter-control input {
+    min-width: 0;
+  }
+
+  .console-form .form-row code,
+  .console-form .form-row pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
   .command-selector-wrapper {
     width: 100%;
     display: block;
